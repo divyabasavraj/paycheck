@@ -1,0 +1,42 @@
+[
+  {
+    "name": "swiggy_weekly_missing_bonus",
+    "kind": "payout_statement",
+    "planted_issue": "Incentive target met (41/40) but the ₹600 bonus was paid as ₹0."
+  },
+  {
+    "name": "zomato_weekly_unexplained_deduction",
+    "kind": "payout_statement",
+    "planted_issue": "₹150 'Adjustment' deduction with no reason (Karnataka Act requires deductions be explained)."
+  },
+  {
+    "name": "blinkit_weekly_rate_cut",
+    "kind": "payout_statement",
+    "planted_issue": "Paid correctly per the new rules, but the rate was cut ₹25→₹15 (rule_change → Collective, not an appeal)."
+  },
+  {
+    "name": "zepto_weekly_clean",
+    "kind": "payout_statement",
+    "planted_issue": "None — control case. Everything adds up."
+  },
+  {
+    "name": "instamart_weekly_net_mismatch",
+    "kind": "payout_statement",
+    "planted_issue": "Line items add to ₹2,610 but net paid is ₹2,530 — ₹80 missing."
+  },
+  {
+    "name": "swiggy_order_wait_unpaid",
+    "kind": "order",
+    "planted_issue": "27-minute restaurant wait but ₹0 waiting-time pay."
+  },
+  {
+    "name": "zomato_order_long_distance",
+    "kind": "order",
+    "planted_issue": "9.2 km drop with no long-distance return pay (depends on rate card — Auditor decides on Day 4)."
+  },
+  {
+    "name": "swiggy_weekly_blurry",
+    "kind": "unreadable",
+    "planted_issue": "Too blurry to read reliably — agent should ask for a clearer photo."
+  }
+]

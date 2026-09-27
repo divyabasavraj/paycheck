@@ -1,0 +1,70 @@
+# PayCheck
+
+**An AI union rep for India's gig delivery workers.** Food and grocery delivery riders on Swiggy, Zomato, Blinkit, Zepto and Instamart upload their payout screenshots, voice notes or GPS trips. PayCheck audits every rupee, explains any underpayment in their language, and drafts the appeal for them.
+
+Built for the Nebius x NVIDIA Global AI Hackathon (Best Apps and Agents). It runs on **Nebius Token Factory** using **NVIDIA Nemotron** models.
+
+## Agents (planned)
+| Agent | Job |
+|---|---|
+| Orchestrator | Routes messages and keeps per-worker memory |
+| Evidence | Screenshot or voice → structured payout data (Nemotron VL) |
+| Auditor | Deterministic pay math, expected vs actual (no LLM arithmetic) |
+| Rights Researcher | Rate cards, incentive terms, gig-worker laws (Tavily) |
+| Advocate | Appeal drafts and escalation. A human approves every send |
+| Coach | Earnings per hour after fuel, by slot and zone |
+| Collective Insights | Anonymized patterns across workers |
+
+## Setup
+```bash
+uv sync
+cp .env.example .env
+ollama pull qwen2.5vl:7b          # free local vision model (default provider)
+uv run python scripts/check_llm.py
+uv run python scripts/extract.py  # read the mock payout screenshots
+uv run pytest
+uv run uvicorn paycheck.main:app --reload
+```
+Works with any OpenAI-compatible endpoint: Ollama (local, free), NVIDIA build, or Nebius Token Factory. Switch by changing `LLM_BASE_URL`, `LLM_API_KEY` and the model names in `.env`.
+
+## Choosing the vision model
+Every candidate reads the same 8 labelled mock screenshots (`scripts/score_evidence.py`, results in `data/scores/`). One screenshot is deliberately blurry. The right answer for it is "unreadable", not a guess.
+
+| Model | Runs on | Field accuracy | Refused the blurry screen | Seconds / image |
+|---|---|---|---|---|
+| Gemini 3.5 Flash | Google, free tier | **98.8%** | No | 21.6 |
+| Qwen 3.8 27B | Groq, free tier | 94.1% | No | 29.4 |
+| Nemotron 3 Nano Omni 30B | NVIDIA build | 91.8% | No | 45.8 |
+| Qwen2.5-VL 7B | This laptop (Ollama) | 81.0% | No | 18.2 |
+
+Measured Sep 24, 2026. Llama 3.2 Vision 11B was on the list but no longer loads in Ollama 0.34 (`unknown model architecture: 'mllama'`).
+
+**Takeaway:** no model refuses an unreadable image, and they share the same misses (a tip line left out of order earnings, a vague "Adjustment" label treated as a reason). Those are fixed in code: an image-quality guard, line-item extraction with sums done in Python, and a separate `label` field. Switching models doesn't fix them.
+
+**After the code fixes (Sep 25, 2026):** the same Nemotron model, with no model change, went from 91.8% to **97.6%**, and the blurry screen is now refused before any model is called:
+
+| Model | Field accuracy | Refused the blurry screen | Seconds / image |
+|---|---|---|---|
+| Nemotron 3 Nano Omni 30B + Day 3 guards | **97.6%** | **Yes** | 31.1 |
+
+The fixes: a sharpness check before the model (blurry mock scores 42, sharp ones 439–568); every earnings row extracted and summed in Python; deduction `label` kept separate, and code decides whether it explains anything; order IDs and times normalised (India time). Misreads that remain are caught by warnings that the worker confirms: totals that don't add up, dates far from today, and an optional second read that flags any field that changed.
+
+## The Auditor (no LLM)
+`src/paycheck/auditor.py` compares what was paid with what the platform's own rules say, using dated rate cards in `data/rate_cards.json`. Every finding is one of two kinds:
+
+- **rule_violation**: paid less than the rules say (bonus not paid, unexplained deduction, totals that don't add up, below minimum, unpaid waiting, distance underpaid). Goes to the Advocate for an appeal.
+- **rule_change**: paid correctly, but the rate card got worse (e.g. Blinkit minimum ₹25 → ₹15 = ₹960 less over 96 orders). Goes to Collective Insights, since one worker can't appeal a rate card.
+
+The rate cards are illustrative until the Rights Researcher (Day 7) sources real ones. A rule a card doesn't state is skipped, not guessed. `uv run python scripts/audit_mocks.py` shows the findings for every mock screen.
+
+## The Explainer
+`src/paycheck/explainer.py` turns the Auditor's findings into a short message in the worker's language (Nemotron text model). The model gets the numbers; it never makes them. Before the worker sees the reply, code checks that every ₹ amount in it appears in the audit and that the amount owed is mentioned. If either check fails, or the model is down, the worker gets a fixed template built from the same findings.
+
+End to end: `uv run python scripts/check_pay.py path/to/screen.png` reads the screenshot, asks the worker to confirm the read, audits it and explains it. `--truth <mock>` skips the vision call, `--all` runs every mock, `--language Hindi` changes the report language.
+
+## Principles
+- The LLM never does pay math. All arithmetic lives in the deterministic Auditor.
+- We use only data the worker uploads. There is no platform scraping.
+- A human approves every appeal before it is sent.
+
+MIT licensed.

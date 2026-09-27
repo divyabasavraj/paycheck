@@ -1,0 +1,27 @@
+[project]
+name = "paycheck"
+version = "0.1.0"
+description = "Multi-agent earnings auditor and advocate for Indian gig delivery workers"
+readme = "README.md"
+authors = [
+    { name = "Divya Basavraj", email = "divyabasavraj54@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.141.1",
+    "openai>=3.19.2",
+    "pillow>=12.3.0",
+    "pydantic>=2.13.5",
+    "pydantic-settings>=2.15.0",
+    "uvicorn[standard]>=0.53.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.1,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "pytest>=9.1.1",
+]

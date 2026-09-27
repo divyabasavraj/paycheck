@@ -1,0 +1,13 @@
+{
+  "order_id": "ZMT-50317",
+  "platform": "zomato",
+  "completed_at": "2026-09-18T22:15:00",
+  "pickup_distance_km": "0.6",
+  "drop_distance_km": "9.2",
+  "wait_minutes": 6,
+  "base_pay": "20.00",
+  "distance_pay": "46.00",
+  "wait_pay": "0.00",
+  "surge_pay": "15.00",
+  "tip": "20.00"
+}

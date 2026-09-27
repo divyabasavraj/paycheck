@@ -1,0 +1,16 @@
+{
+  "platform": "instamart",
+  "period_start": "2026-09-07",
+  "period_end": "2026-09-13",
+  "order_count": 70,
+  "order_earnings": "2630.00",
+  "deductions": [
+    {
+      "type": "platform_fee",
+      "amount": "20.00",
+      "reason": "Platform fee"
+    }
+  ],
+  "incentives": [],
+  "reported_net": "2530.00"
+}

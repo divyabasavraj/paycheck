@@ -1,0 +1,24 @@
+{
+  "platform": "zepto",
+  "period_start": "2026-09-14",
+  "period_end": "2026-09-20",
+  "order_count": 64,
+  "order_earnings": "3064.00",
+  "deductions": [
+    {
+      "type": "other",
+      "amount": "50.00",
+      "reason": "Bag & T-shirt EMI"
+    }
+  ],
+  "incentives": [
+    {
+      "name": "Streak bonus (60 orders)",
+      "target_orders": 60,
+      "completed_orders": 64,
+      "promised_amount": "400.00",
+      "paid_amount": "400.00"
+    }
+  ],
+  "reported_net": "3414.00"
+}

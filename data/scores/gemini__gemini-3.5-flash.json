@@ -1,0 +1,59 @@
+{
+  "model": "gemini-3.5-flash",
+  "endpoint": "https://generativelanguage.googleapis.com/v1beta/openai/",
+  "accuracy": 98.82352941176471,
+  "refused_unreadable": false,
+  "avg_seconds": 21.613317833374936,
+  "screens": [
+    {
+      "name": "swiggy_weekly_missing_bonus",
+      "seconds": 12.707496917000299,
+      "checked": 15,
+      "mistakes": []
+    },
+    {
+      "name": "zomato_weekly_unexplained_deduction",
+      "seconds": 12.70983429099988,
+      "checked": 14,
+      "mistakes": [
+        "deductions[1].reason: got 'Adjustment', expected None"
+      ]
+    },
+    {
+      "name": "blinkit_weekly_rate_cut",
+      "seconds": 13.952696082999864,
+      "checked": 8,
+      "mistakes": []
+    },
+    {
+      "name": "zepto_weekly_clean",
+      "seconds": 16.68208787499998,
+      "checked": 15,
+      "mistakes": []
+    },
+    {
+      "name": "instamart_weekly_net_mismatch",
+      "seconds": 61.007740999999896,
+      "checked": 11,
+      "mistakes": []
+    },
+    {
+      "name": "swiggy_order_wait_unpaid",
+      "seconds": 33.15230545899976,
+      "checked": 11,
+      "mistakes": []
+    },
+    {
+      "name": "zomato_order_long_distance",
+      "seconds": 12.04410745899986,
+      "checked": 11,
+      "mistakes": []
+    },
+    {
+      "name": "swiggy_weekly_blurry",
+      "seconds": 10.650273582999944,
+      "refused": false,
+      "error": null
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """LLM provider settings. Any OpenAI-compatible endpoint works:
+    Ollama on this Mac (default, free, private), NVIDIA build, or Nebius Token Factory."""
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    llm_base_url: str = "http://localhost:11434/v1"  # Ollama
+    llm_api_key: str = ""  # not needed for local Ollama
+    text_model: str = ""
+    vision_model: str = ""
+    tavily_api_key: str = ""
+
+    # Keys for the named providers below (used by --provider in the scripts).
+    nvidia_api_key: str = ""
+    gemini_api_key: str = ""
+    groq_api_key: str = ""
+
+    @property
+    def is_local(self) -> bool:
+        return "localhost" in self.llm_base_url or "127.0.0.1" in self.llm_base_url
+
+
+# All of these speak the OpenAI-compatible API, so switching is just a URL + key.
+PROVIDERS = {
+    "ollama": ("http://localhost:11434/v1", None),
+    "nvidia": ("https://integrate.api.nvidia.com/v1", "nvidia_api_key"),
+    "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai/", "gemini_api_key"),
+    "groq": ("https://api.groq.com/openai/v1", "groq_api_key"),
+    "nebius": ("https://api.tokenfactory.nebius.com/v1/", "llm_api_key"),
+}
+
+settings = Settings()
+
+
+def use_provider(name: str) -> None:
+    """Point `settings` at a named provider (for scripts that compare providers)."""
+    base_url, key_field = PROVIDERS[name]
+    settings.llm_base_url = base_url
+    settings.llm_api_key = getattr(settings, key_field) if key_field else ""
+    if key_field and not settings.llm_api_key:
+        raise SystemExit(f"{key_field.upper()} is not set in .env")

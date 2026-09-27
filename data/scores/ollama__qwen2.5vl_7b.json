@@ -1,0 +1,68 @@
+{
+  "model": "qwen2.5vl:7b",
+  "endpoint": "http://localhost:11434/v1",
+  "accuracy": 81.0126582278481,
+  "refused_unreadable": false,
+  "avg_seconds": 18.215457958249885,
+  "screens": [
+    {
+      "name": "swiggy_weekly_missing_bonus",
+      "seconds": 25.622746083000493,
+      "checked": 15,
+      "mistakes": [
+        "incentives[0].paid_amount: got 600.0, expected 0.00"
+      ]
+    },
+    {
+      "name": "zomato_weekly_unexplained_deduction",
+      "seconds": 14.928018874999907,
+      "error": "Extracted data failed validation: 1 validation error for PayoutStatement"
+    },
+    {
+      "name": "blinkit_weekly_rate_cut",
+      "seconds": 12.160009999999602,
+      "checked": 8,
+      "mistakes": []
+    },
+    {
+      "name": "zepto_weekly_clean",
+      "seconds": 17.950614791999215,
+      "checked": 15,
+      "mistakes": [
+        "order_earnings: got 2944.0, expected 3064.00",
+        "deductions[0].type: got platform_fee, expected other"
+      ]
+    },
+    {
+      "name": "instamart_weekly_net_mismatch",
+      "seconds": 13.390278249999938,
+      "checked": 11,
+      "mistakes": [
+        "order_earnings: got 2450.0, expected 2630.00",
+        "deductions[0].reason: got None, expected 'Platform fee'"
+      ]
+    },
+    {
+      "name": "swiggy_order_wait_unpaid",
+      "seconds": 13.904203999999481,
+      "checked": 11,
+      "mistakes": [
+        "completed_at: got 2026-09-19T13:42:00Z, expected 2026-09-19T13:42:00"
+      ]
+    },
+    {
+      "name": "zomato_order_long_distance",
+      "seconds": 16.117157165999743,
+      "checked": 11,
+      "mistakes": [
+        "completed_at: got 2026-09-18T22:15:00Z, expected 2026-09-18T22:15:00"
+      ]
+    },
+    {
+      "name": "swiggy_weekly_blurry",
+      "seconds": 31.650634500000706,
+      "refused": false,
+      "error": null
+    }
+  ]
+}

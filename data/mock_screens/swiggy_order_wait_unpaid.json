@@ -1,0 +1,13 @@
+{
+  "order_id": "SWG-88214",
+  "platform": "swiggy",
+  "completed_at": "2026-09-19T13:42:00",
+  "pickup_distance_km": "1.8",
+  "drop_distance_km": "4.6",
+  "wait_minutes": 27,
+  "base_pay": "25.00",
+  "distance_pay": "32.00",
+  "wait_pay": "0.00",
+  "surge_pay": "0.00",
+  "tip": "0.00"
+}

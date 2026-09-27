@@ -1,0 +1,61 @@
+{
+  "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+  "endpoint": "https://integrate.api.nvidia.com/v1",
+  "accuracy": 97.6470588235294,
+  "refused_unreadable": true,
+  "avg_seconds": 31.131163697750026,
+  "screens": [
+    {
+      "name": "swiggy_weekly_missing_bonus",
+      "seconds": 47.78231562500014,
+      "checked": 15,
+      "mistakes": [
+        "incentives[0].paid_amount: got 600.00, expected 0.00"
+      ]
+    },
+    {
+      "name": "zomato_weekly_unexplained_deduction",
+      "seconds": 34.09105512499991,
+      "checked": 14,
+      "mistakes": []
+    },
+    {
+      "name": "blinkit_weekly_rate_cut",
+      "seconds": 48.6553113330001,
+      "checked": 8,
+      "mistakes": []
+    },
+    {
+      "name": "zepto_weekly_clean",
+      "seconds": 37.01838020800005,
+      "checked": 15,
+      "mistakes": [
+        "deductions[0].type: got penalty, expected other"
+      ]
+    },
+    {
+      "name": "instamart_weekly_net_mismatch",
+      "seconds": 19.93114804200013,
+      "checked": 11,
+      "mistakes": []
+    },
+    {
+      "name": "swiggy_order_wait_unpaid",
+      "seconds": 34.004064874999585,
+      "checked": 11,
+      "mistakes": []
+    },
+    {
+      "name": "zomato_order_long_distance",
+      "seconds": 27.548495791000278,
+      "checked": 11,
+      "mistakes": []
+    },
+    {
+      "name": "swiggy_weekly_blurry",
+      "seconds": 0.018538583000008657,
+      "refused": true,
+      "error": null
+    }
+  ]
+}

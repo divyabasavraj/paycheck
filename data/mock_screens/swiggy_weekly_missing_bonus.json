@@ -1,0 +1,24 @@
+{
+  "platform": "swiggy",
+  "period_start": "2026-09-14",
+  "period_end": "2026-09-20",
+  "order_count": 41,
+  "order_earnings": "4120.00",
+  "deductions": [
+    {
+      "type": "platform_fee",
+      "amount": "10.00",
+      "reason": "Partner ID fee"
+    }
+  ],
+  "incentives": [
+    {
+      "name": "Weekend bonus (40 orders)",
+      "target_orders": 40,
+      "completed_orders": 41,
+      "promised_amount": "600.00",
+      "paid_amount": "0.00"
+    }
+  ],
+  "reported_net": "4110.00"
+}

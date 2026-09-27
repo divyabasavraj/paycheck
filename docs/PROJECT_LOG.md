@@ -1,0 +1,803 @@
+# PayCheck — Project Log
+
+A day-by-day record of what was built, **why** each decision was made, and the concepts behind it. It's written so you can explain every part of this project in an interview.
+
+**How to use this for interview prep:** for each day, first read "What changed". Then close the file and try to answer the "Interview questions" out loud. Open the answers only after you've tried.
+
+---
+
+## The project in 30 seconds (your elevator pitch)
+
+> India has millions of gig delivery riders on Swiggy, Zomato, Blinkit, Zepto, Rapido and Uber. Their pay is decided by an opaque algorithm, and when they're underpaid they have no easy way to prove it. PayCheck is a multi-agent AI "union rep". A rider uploads payout screenshots, voice notes or GPS trips. The agents extract the numbers, check the pay with deterministic math, explain any underpayment in the rider's language, research their rights, and draft an appeal that the rider approves before it's sent. It runs on Nebius Token Factory using NVIDIA Nemotron open models.
+
+**Hackathon:** Nebius x NVIDIA Global AI Hackathon, track "Best Apps and Agents". Deadline Oct 30, 2026.
+
+---
+
+## Day 0 — Idea validation and planning (Sep 23, 2026)
+
+### What happened
+- We brainstormed several ideas and **checked each one against existing products** before committing:
+  | Idea | Verdict | Why rejected |
+  |---|---|---|
+  | WhatsApp bookkeeping for small shops | ❌ | Already solved (Munimji, HelloBooks) |
+  | Government scheme finder | ❌ | Already solved (myScheme, a government portal) |
+  | Scam-call guard for elderly people | ❌ | Already solved (Google Pixel's built-in scam detection) |
+  | **Gig-worker pay auditor (PayCheck)** | ✅ | The closest tools are US-only (MIT's Shipt Calculator, Driver's Seat, Gridwise) and only *track* pay. None of them *act* (appeal) or support Indian languages. |
+- **Demand signal:** Indian delivery workers have held large strikes over pay, and union audits have documented systematic underpayment.
+- We wrote a 25-day plan in `ROADMAP.md`, with one "day" of work per session.
+
+### Key decisions and why
+1. **Differentiate on "act, not just track".** The competitors show dashboards. PayCheck drafts appeals and researches rights. That makes it an *agent* product, which fits the hackathon track.
+2. **India-first and multilingual.** No existing tool covers this.
+3. **Three safety principles, fixed from the start:**
+   - *The LLM never does pay math.* LLMs make arithmetic mistakes, and a single wrong rupee destroys trust. All math lives in deterministic Python.
+   - *A human approves every appeal.* The agent drafts; the rider decides.
+   - *Only worker-uploaded data, no scraping.* Scraping platforms is legally risky and against their terms of service.
+
+### Interview questions
+<details><summary>Q: How did you choose this project?</summary>
+I generated several ideas and ran competitive research on each. I dropped every idea where a strong product already existed. PayCheck had a clear gap: existing tools are US-only and passive. There was also real demand, from the strikes and the union audits.
+</details>
+
+<details><summary>Q: Why not let the LLM calculate pay?</summary>
+LLMs predict tokens. They don't reliably execute arithmetic, and a wrong result looks just as confident as a right one. For money, the result has to be exact and reproducible, so the LLM only extracts and explains while Python computes. This pattern is often called "LLM for language, code for logic".
+</details>
+
+---
+
+## Day 1 — Repo setup, Nebius connection, data schemas (Sep 24, 2026)
+
+### What changed (files)
+| File | Purpose |
+|---|---|
+| `pyproject.toml` | Project metadata and dependencies, managed by **uv** |
+| `.python-version` | Pins Python 3.12 |
+| `src/paycheck/__init__.py` | Makes `paycheck` a Python package (the "src layout") |
+| `src/paycheck/schemas.py` | **Core data models:** `Order`, `Payout`, `Deduction`, `Incentive`, `Platform`, `DeductionType` |
+| `src/paycheck/config.py` | Settings loaded from environment variables or the `.env` file |
+| `src/paycheck/llm.py` | Client for Nebius Token Factory, with a `chat()` helper |
+| `src/paycheck/main.py` | FastAPI app with a `/health` endpoint |
+| `scripts/hello_nebius.py` | Lists the Nemotron models available and sends a test prompt |
+| `tests/test_schemas.py` | 8 tests for the schemas |
+| `tests/test_app.py` | 1 test for `/health` |
+| `.env.example` / `.env` | Template for secrets and the real secrets file (`.env` is **gitignored**) |
+| `.gitignore`, `LICENSE` (MIT), `README.md` | Repo hygiene. The hackathon requires a public open-source repo. |
+
+**Result:** 9/9 tests passing. The Nebius hello call is ready but waiting for an API key.
+
+### Commands used
+```bash
+git init
+uv init --lib --name paycheck --python 3.12   # create project with src/ layout
+uv add fastapi 'uvicorn[standard]' openai pydantic pydantic-settings
+uv add --dev pytest httpx                     # dev-only deps (not shipped)
+uv run pytest -q                              # run tests inside the project venv
+uv run python scripts/hello_nebius.py
+uv run uvicorn paycheck.main:app --reload     # start the API server
+```
+
+### Concepts and decisions explained
+
+**1. uv (package manager)**
+uv is a fast Python package and project manager written in Rust. It replaces pip, venv and pip-tools. `uv add` updates `pyproject.toml` and writes a **lockfile** (`uv.lock`), which pins exact versions so every machine installs the same thing (reproducible builds). `uv run` runs a command inside the project's virtual environment automatically.
+
+**2. The src layout (`src/paycheck/`)**
+The code lives under `src/` rather than at the repo root. Tests then have to import the *installed* package, not whatever file happens to sit in the current folder. This catches packaging bugs early.
+
+**3. Why `Decimal` for money, not `float`**
+Floats are binary approximations: `0.1 + 0.2 == 0.30000000000000004`. Across thousands of orders these tiny errors add up, and a pay auditor that is off by paise loses credibility. `Decimal` does exact base-10 arithmetic. *This is a classic interview question.*
+
+**4. Pydantic models**
+Pydantic validates data at runtime using type hints. If the Evidence agent (an LLM) returns `"base_pay": "-5"`, Pydantic rejects it. **This is the guardrail between an unreliable LLM and our deterministic code.** Features used:
+- `Field(ge=0)`: value must be ≥ 0. Negative money or distance is rejected.
+- `Annotated[Decimal, BeforeValidator(_parse_money), ...]`: a reusable `Money` type. The *before*-validator cleans OCR text like `"₹1,250.00"` → `1250.00` before type checking runs.
+- `@computed_field`: derived values (`total_pay`, `shortfall`, `computed_net`) are calculated from the data rather than stored. They can't drift out of sync, and they show up when the model is serialized to JSON.
+- `@model_validator(mode="after")`: a check that spans several fields (`period_end` must not come before `period_start`).
+
+**5. `StrEnum` for `Platform` and `DeductionType`**
+It restricts values to a known set, so a typo like `"swigy"` fails validation. It still serializes as a plain string in JSON.
+
+**6. How the schema models the domain**
+- `Order`: one delivery. Its pay is broken into components (base, distance, wait, surge, tip), because underpayment usually hides in one specific component, such as unpaid waiting time.
+- `Incentive`: "complete 40 orders, get ₹600". `shortfall` = promised − paid, **but only if the target was met.** This catches the common complaint "I hit my target but didn't get the bonus."
+- `Deduction`: fees, penalties, and COD (cash on delivery) cash that is netted out of the payout.
+- `Payout`: a weekly statement. `reported_net` is what the platform says it paid. `computed_net` is what our own math says. **The gap between them is the core audit signal.**
+
+**7. Test-driven development (TDD)**
+The tests were written *first*, then run to confirm they failed (the module didn't exist yet), then the code was written until they passed. This proves the tests actually test something and that the design was driven by the behavior we need.
+
+**8. Nebius Token Factory is OpenAI-compatible**
+Nebius exposes the same API shape as OpenAI, so we use the official `openai` Python SDK and just change the `base_url` to `https://api.tokenfactory.nebius.com/v1/`. Benefit: no vendor-specific SDK, and switching providers or models is a config change.
+
+**9. Configuration with pydantic-settings and `.env`**
+Secrets (API keys) are never hard-coded or committed. `Settings` reads from environment variables or `.env`; `.env` is gitignored; `.env.example` shows teammates which keys they need. This is the "12-factor app" config principle: config lives in the environment, not in the code.
+
+**10. Verify instead of assume**
+The hello script *lists the live models* and checks that our configured model ID exists, rather than trusting documentation or a web search. Model IDs change often, and this turns a confusing 404 into a clear error message. The same idea applies to `get_client()`: it fails fast with a readable error when the key is missing.
+
+**11. A `/health` endpoint**
+It's standard for any deployed service. Load balancers and uptime monitors call it to check the app is alive. It also reports whether Nebius is configured, without exposing the key.
+
+### Interview questions
+<details><summary>Q: Why Decimal instead of float for money?</summary>
+Floats can't represent many decimal fractions exactly (0.1 + 0.2 ≠ 0.3), so errors accumulate. Decimal does exact base-10 arithmetic, which financial calculations need. In a database I'd similarly use NUMERIC, or store integer paise.
+</details>
+
+<details><summary>Q: How do you stop an LLM's output from corrupting your system?</summary>
+I validate it against a strict schema (Pydantic). Types, ranges (no negative money) and relationships between fields (date ordering) are enforced. Invalid output is rejected or sent back for correction rather than flowing into the calculations. The LLM is treated as an untrusted input source.
+</details>
+
+<details><summary>Q: What's a computed field and why use one here?</summary>
+It's a value derived from other fields every time it's read, rather than stored separately. Totals like `total_pay` can therefore never disagree with their components. Storing them separately would allow inconsistent data.
+</details>
+
+<details><summary>Q: How do you manage secrets?</summary>
+They go in environment variables loaded via a gitignored `.env` file locally, with a committed `.env.example` template. In production they'd come from the hosting platform's secret manager. They are never committed to git.
+</details>
+
+<details><summary>Q: Why use the OpenAI SDK if you're not using OpenAI?</summary>
+Nebius Token Factory implements the OpenAI-compatible API, and many providers do. Using the standard SDK means less custom code, and swapping providers or models only needs a config change.
+</details>
+
+<details><summary>Q: Walk me through your project structure.</summary>
+It uses the src layout. `schemas.py` holds the shared data contract every agent speaks, `config.py` handles settings, `llm.py` is a thin client wrapper, `main.py` is the FastAPI entry point, `scripts/` holds one-off tools, and `tests/` uses pytest. Dependencies are managed by uv with a lockfile for reproducibility.
+</details>
+
+<details><summary>Q: What is TDD and did you actually use it?</summary>
+Yes. For the schemas I wrote 8 tests first, including edge cases: negative money is rejected, the ₹ string is parsed, an incentive shortfall only counts when the target was met, and date ordering is checked. I ran them to see them fail, then wrote the code until they passed.
+</details>
+
+### Open items carried forward
+- [ ] Add `NEBIUS_API_KEY` to `.env` and run `scripts/hello_nebius.py` to confirm the Nemotron model IDs.
+- [ ] Pick the vision model (`NEMOTRON_VL_MODEL`) from the live list, needed for Day 2.
+- [ ] Make the first git commit.
+
+---
+
+## India market research (Sep 24, 2026, between Day 1 and Day 2)
+
+### What changed
+- Added `docs/INDIA_MARKET.md`: a sourced brief on who riders are, what they complain about, the laws, and 10 design implications.
+
+### Key learnings (memorise these numbers)
+- **12M** gig workers in India (FY25). The average delivery rider is **28**, **50% are migrants**, and <1% are women.
+- **₹27.8k gross → ₹18.8k net** a month. Costs are 32%. **62 hrs/week → ₹75/hour net.**
+- **Code on Social Security** has been in force since 21 Nov 2025. Rules (May 2026): **90 days with one aggregator or 120 across several** to qualify for benefits.
+- **Karnataka Act 2025:** weekly pay, deductions must be explained, 14 days' notice before contract changes, and **IDRC** grievances (respond in 14 days, resolve in 45) → Welfare Board. Platforms challenged it in the HC, but the **HC refused a stay**.
+
+### The big product insight
+"Underpayment" comes in two kinds:
+1. **Paid less than the platform's own rules.** An individual, provable claim → the Advocate drafts an appeal.
+2. **Paid by the rules, but the rules got worse** (rate cuts, batching). A collective issue → Collective Insights builds evidence for unions and the welfare board.
+
+### Interview questions
+<details><summary>Q: Who is your user and how do you know?</summary>
+A 28-year-old male delivery rider, often a migrant, working about 62 hours a week for about ₹75 an hour net after fuel, with no emergency savings. This comes from IDinsight's survey of 2,547 riders and the Fairwork India ratings, and I plan to validate it with rider interviews.
+</details>
+
+<details><summary>Q: Why would an appeal work? Can't platforms just ignore it?</summary>
+In Karnataka, platforms are legally required to run an Internal Dispute Resolution Committee. It must respond within 14 days and resolve within 45, with escalation to a state Welfare Board whose decision is final. PayCheck turns a vague complaint into a structured, evidence-backed grievance and tracks those deadlines. For rate cuts, which aren't individual errors, we aggregate anonymised evidence instead.
+</details>
+
+<details><summary>Q: Doesn't Swiggy already show riders their earnings? Why do they need you?</summary>
+Yes, and that's our input, not our competition. Platform apps show earnings, but the party that pays can't be the party that audits the pay. PayCheck adds four things the apps can't: an independent check against the platform's own rules, a view across all the apps a rider works on (they average about 1.7), appeals drafted in the rider's language with deadlines tracked, and anonymised evidence across riders about rate cuts. Unions do some of this by hand in WhatsApp groups; we automate it and give them data.
+</details>
+
+<details><summary>Q: Why India-specific? Couldn't you just localise a US tool?</summary>
+The problems are different. Indian riders deal with per-order rate cuts, batching, incentive targets, multi-apping and COD cash deductions. They speak many languages, and half are migrants. They use WhatsApp rather than standalone apps. The legal hooks are state-specific (Karnataka's IDRC and the central 90/120-day eligibility rule). A translated US tool would miss all of that.
+</details>
+
+---
+
+## Decisions: WhatsApp channel + India-first roadmap changes (Sep 24, 2026)
+
+### What changed
+- **Scope narrowed to food and grocery delivery** (Swiggy, Zomato, Blinkit, Zepto, Instamart). Why: Uber and Rapido moved to subscriptions with published fare splits, so underpayment per trip matters less there. Delivery is where the rate cuts, batching and incentive disputes happen. Added `INSTAMART` to the `Platform` enum. Uber and Rapido stay in the enum because riders often work on several apps.
+- **WhatsApp is the only channel for riders** (replaces Telegram). WhatsApp is the default messaging app in India, so riders don't install anything, and they already coordinate in WhatsApp groups.
+- Changes added to `ROADMAP.md`:
+  - **Day 4:** the Auditor labels each finding `rule_violation` (paid below the platform's own rules → Advocate) or `rule_change` (legal but worse rates → Collective).
+  - **Day 8:** the Advocate follows Karnataka's ladder: in-app support → IDRC (track the 14/45-day deadlines) → Welfare Board.
+  - **Day 9:** Hindi first, then Bengali and Kannada. Voice in (ASR) and voice out (TTS).
+  - **Day 11:** a WhatsApp bot via the Meta WhatsApp Cloud API.
+  - **Day 14:** a social-security day counter (90 days with one app, 120 across several) plus an e-Shram registration nudge.
+  - **Day 17:** Collective Insights turns `rule_change` findings into zone-level evidence.
+  - **Day 23:** the demo is set in Bengaluru.
+
+### How WhatsApp works in PayCheck
+
+**What the rider sees:** they save the PayCheck number, or tap a `wa.me` link forwarded in their WhatsApp groups, and chat with it like a person:
+```
+Rider:     [screenshot of weekly Swiggy payout]
+Rider:     🎤 "Bhai, is hafte ₹600 ka bonus nahi aaya"
+PayCheck:  Maine ye padha: 41 orders · ₹4,120 · Bonus ₹0. Kya ye sahi hai?
+           [ ✅ Sahi hai ]  [ ✏️ Galat hai ]
+Rider:     ✅ Sahi hai
+PayCheck:  ⚠️ ₹600 bonus nahi mila — target 40 tha, aapne 41 kiye.
+           Shikayat taiyaar hai.  [ 📄 Dekho ] [ 📨 Bhejo ] [ ❌ Mat bhejo ]
+           🔊 (same message as a Hindi voice note)
+```
+- The ✅ step catches misread screenshots *before* any calculation runs.
+- 📨 is the **human-approval gate**. Nothing is sent without that tap.
+
+**Architecture:**
+```
+Rider's phone ──► WhatsApp servers (Meta)
+                       │  webhook: HTTP POST with message JSON
+                       ▼
+              FastAPI  /webhook/whatsapp
+                       │  media arrives as an ID → fetch the file from Meta's API
+                       ▼
+              Orchestrator → Evidence → Auditor → Advocate …
+                       │  reply text + buttons
+                       ▼
+              POST to Graph API /{phone_number_id}/messages ──► Rider
+```
+
+### Concepts explained
+
+**1. Webhooks (push vs pull)**
+A webhook means *the other service calls you* when something happens. Meta sends an HTTP POST to our URL for every incoming message. The alternative, **polling** (asking "any new messages?" every few seconds), is wasteful and slow. Webhooks deliver in real time and do no work when nothing is happening.
+- Our server needs a **public HTTPS URL**. During development a tunnel (`cloudflared` or `ngrok`) exposes the laptop's localhost to the internet.
+- **Return 200 quickly.** If we're slow or fail, Meta **retries**, so we might receive the same message twice. The handler must be **idempotent**: we store each message ID and skip ones we've already processed. The slow LLM work runs in the background after we acknowledge the webhook.
+
+**2. Webhook security**
+- **Verification handshake:** when we register the URL, Meta sends a GET with `hub.verify_token` and `hub.challenge`. We check that the token matches our secret and echo the challenge back. This proves we own the URL.
+- **Signature check:** every POST carries an `X-Hub-Signature-256` header. That's an **HMAC-SHA256** of the raw request body, keyed with our app secret. We compute the same HMAC and compare it using a **constant-time comparison** (`hmac.compare_digest`), which prevents timing attacks. If they don't match, anyone could be sending fake messages, so we reject the request.
+
+**3. Media handling**
+Images and voice notes arrive as a **media ID**, not the file. We call Meta's API to get a short-lived download URL, then fetch the file with our access token. Voice notes are `.ogg` (Opus codec) audio and go to speech-to-text.
+
+**4. Interactive buttons**
+WhatsApp "reply buttons" allow up to **3 per message**. When a rider taps one, it comes back to our webhook as a normal message with a button ID we chose, like `approve_appeal:123`. This is how the approval gate works without a separate app.
+
+**5. The 24-hour customer-service window (cost)**
+- Within **24 hours** of the rider's last message, replies are **free** and can be free-form.
+- Outside that window, we can only send **pre-approved message templates**, at about ₹0.13 per "utility" message. We'll need templates for deadline follow-ups, e.g. *"Day 14: the IDRC hasn't replied, want to escalate?"*
+
+**6. Channel-agnostic design**
+The agents never touch WhatsApp directly. A thin adapter converts WhatsApp JSON into our own internal `IncomingMessage` and back again. Adding SMS, IVR or a web chat later means writing a new adapter, not changing the agents. This is the **adapter pattern** (sometimes called "ports and adapters", or hexagonal architecture).
+
+**7. Limits we designed around**
+- The **test number** reaches at most 5 approved recipient phones. That's enough for the hackathon. **Meta business verification** is only needed to go live to everyone.
+- We **can't post into Swiggy or Zomato's in-app support chat**. After approval we either give the rider the text to paste, or, for an IDRC complaint, email or submit it on the rider's behalf.
+
+### Interview questions
+<details><summary>Q: Why WhatsApp instead of building an app?</summary>
+My users are riders on budget Android phones with prepaid data. Most already use WhatsApp daily, and they already coordinate in WhatsApp groups. An app would need an install, storage space and trust. A WhatsApp number needs none of that, and a link forwarded in a rider group is free distribution. Cost is low too: replies within 24 hours of the rider's message are free.
+</details>
+
+<details><summary>Q: How do you know a webhook request really came from Meta?</summary>
+Each request is signed. `X-Hub-Signature-256` is an HMAC-SHA256 of the raw body using our app secret. I recompute it and compare with `hmac.compare_digest`, a constant-time comparison, so response timing leaks nothing. There's also a one-time verify-token handshake when the webhook is registered.
+</details>
+
+<details><summary>Q: What happens if Meta sends the same webhook twice?</summary>
+Webhooks are "at-least-once" delivery, so duplicates happen whenever we're slow or return an error. I make the handler idempotent by storing each message ID and ignoring repeats. I also return 200 immediately and do the slow LLM work in a background task, so Meta doesn't time out and retry.
+</details>
+
+<details><summary>Q: What's the difference between a webhook and polling?</summary>
+Polling means the client repeatedly asks "anything new?". It's simple, but it wastes requests and adds delay. With a webhook, the server pushes an HTTP request to you when an event happens. It's real-time and efficient, but you need a public endpoint, security checks and duplicate handling.
+</details>
+
+<details><summary>Q: How would you add another channel, like SMS?</summary>
+The agents only see an internal message format. Each channel is an adapter that translates its own format to and from ours, so SMS is a new adapter and no agent code changes. That's the adapter pattern, also called ports and adapters.
+</details>
+
+<details><summary>Q: How do you keep a human in the loop?</summary>
+The Advocate only drafts. The appeal goes out only after the rider taps a "Send" button, which arrives as a webhook event with the appeal's ID. No approval event means nothing is sent. It's enforced in code, not left to the LLM's judgment.
+</details>
+
+---
+
+## Day 2 — Mock screenshots + Evidence agent (Sep 24, 2026)
+
+### What changed (files)
+| File | Purpose |
+|---|---|
+| `src/paycheck/schemas.py` | **Split** `Payout` into `PayoutStatement` (what a screen shows) and `Payout` (a statement plus `worker_id`). Added `order_count` and `order_earnings` for weekly summary screens. Added `INSTAMART`. |
+| `scripts/make_mock_screenshots.py` | Draws 8 phone-style payout screens with Pillow, each with a **ground-truth JSON** and a planted issue |
+| `data/mock_screens/` | 5 weekly statements + 2 single-order screens + 1 blurry image, plus `manifest.json` |
+| `src/paycheck/evidence.py` | **Evidence agent:** image → Nemotron vision model → JSON → validated `PayoutStatement` or `Order` |
+| `scripts/extract.py` | Runs the Evidence agent on one image or on all the mock screens |
+| `scripts/hello_nebius.py` | Now also lists the vision-capable models |
+| `tests/test_evidence.py` | 7 tests using a **fake LLM client** (no API key or network needed) |
+| `tests/test_schemas.py` | +2 tests for weekly summaries |
+
+**Result:** 18/18 tests passing. The live run on Nebius is waiting for the API key and the choice of vision model (Nemotron Nano 2 VL is the likely pick; it's built for OCR).
+
+### The mock screens (test data with known answers)
+| Screen | Planted issue | What it should become later |
+|---|---|---|
+| `swiggy_weekly_missing_bonus` | 41/40 target met, but the ₹600 bonus was paid as ₹0 | `rule_violation` → appeal |
+| `zomato_weekly_unexplained_deduction` | ₹150 "Adjustment" with no reason | `rule_violation` (Karnataka requires deductions to be explained) |
+| `blinkit_weekly_rate_cut` | Paid correctly, but the rate was cut from ₹25 to ₹15 | `rule_change` → Collective, **not** an appeal |
+| `zepto_weekly_clean` | Nothing wrong | **Control case.** The Auditor must find *no* issue. |
+| `instamart_weekly_net_mismatch` | Items add up to ₹2,610 but ₹2,530 was paid | ₹80 gap → appeal |
+| `swiggy_order_wait_unpaid` | 27-minute wait, ₹0 waiting pay | Depends on the rate card (Day 4) |
+| `zomato_order_long_distance` | 9.2 km drop, no long-distance pay | Depends on the rate card (Day 4) |
+| `swiggy_weekly_blurry` | Unreadable | The agent should ask for a clearer photo (Day 3) |
+
+### Concepts and decisions explained
+
+**1. Why the schema changed: design meets real data**
+Day 1's `Payout` assumed we'd see every order. Drawing a realistic weekly screen showed that platforms show **totals** ("41 orders · ₹4,120"), not every order. So we split it:
+- `PayoutStatement` = *what the screen says*. The Evidence agent produces this, and it doesn't know who the rider is.
+- `Payout(PayoutStatement)` = the statement plus `worker_id`. The Orchestrator attaches the rider later.
+
+This is **separation of concerns**: the agent that reads images shouldn't need to know about user accounts. It's also inheritance used well, because a Payout really *is* a statement with extra information.
+
+**2. Ground truth / "golden" test data**
+Each mock image has a JSON file saying exactly what it contains. That lets us **measure** the model's accuracy (Day 3) instead of eyeballing it. Each screen plants one specific issue, and one has none, so later we can test the Auditor for **false positives** (flagging problems that aren't there) as well as false negatives.
+
+**3. Vision-language models (VLMs) and how images are sent**
+A VLM takes an image plus text and replies in text. Through the OpenAI-compatible API, the image goes inside the message as a **base64 data URL**: `data:image/png;base64,iVBOR...`. Base64 turns binary bytes into text so they fit in JSON (it makes them about 33% bigger).
+
+**4. Prompting for structured output**
+- The **JSON schema** comes from our Pydantic models (`model_json_schema()`), so the prompt and the validation can't drift apart. There's one source of truth.
+- The prompt says "copy, don't calculate". The model only **reads**, and the Auditor does the math.
+- `temperature=0` makes the output as deterministic as possible. We want the same reading every time, not creativity.
+- "If it isn't shown, omit it. Never guess." Missing data is safer than invented data.
+
+**5. Defensive parsing of LLM output**
+Models often wrap JSON in extra text, markdown fences, or `<think>…</think>` reasoning (Nemotron is a reasoning model). `parse_model_json` strips the reasoning and takes the outermost `{…}`. Then **Pydantic validates everything**: a negative amount or a wrong type raises `EvidenceError` rather than flowing into the pay calculation.
+
+**6. Testing LLM code without calling the LLM: fakes and dependency injection**
+`extract()` accepts a `client` parameter. In production it's the real OpenAI client; in tests it's `FakeClient`, which returns a canned reply and **records the request**. This is **dependency injection**. It gives us:
+- tests that run in milliseconds, cost nothing and are deterministic
+- assertions on *what we sent* (temperature 0, a base64 image)
+- tests for failure paths (bad JSON, negative money, a blurry image) that are hard to trigger with a real model
+
+We test *our* code's behaviour. The model's accuracy is a separate thing, which we measure against the ground-truth screens.
+
+**7. "Unknown" is a valid answer**
+The agent can reply `screen_type: "unknown"` with a reason ("too blurry"). An AI system that can say "I can't read this" is much safer than one forced to produce an answer. For a pay auditor, a confident wrong reading is the worst possible outcome.
+
+### Bugs / surprises and how they were fixed
+- **The ₹ sign rendered as ☐.** Arial Unicode predates the rupee sign (added to Unicode in 2010). I wrote a small script that renders ₹ in every system font and compares it to a "missing glyph" render, then switched to Helvetica Neue, which also has a real bold face. The ✓ tick was missing too, so it was replaced with words.
+- **Lesson:** *always look at the generated test data.* Unrealistic mocks would have made the model look worse (or better) than it really is.
+- **The exact vision model ID isn't published** in the blog or docs we found, so `hello_nebius.py` lists the live models instead of us guessing.
+
+### Interview questions
+<details><summary>Q: How do you get reliable structured data out of an LLM?</summary>
+I give it the exact JSON schema, generated from my Pydantic models so there's one source of truth. I set temperature to 0 and tell it to copy rather than compute, and to omit rather than guess. Then I parse defensively (stripping reasoning and fences) and validate strictly with Pydantic. Anything invalid raises an error instead of reaching the business logic. I also give it an explicit "unknown" escape hatch.
+</details>
+
+<details><summary>Q: How do you unit-test code that calls an LLM?</summary>
+With dependency injection: the function takes the client as a parameter, and tests pass a fake that returns canned replies and records the request. That tests my prompt construction, parsing, validation and error paths quickly and deterministically. Model *accuracy* is measured separately against a labelled dataset.
+</details>
+
+<details><summary>Q: How will you measure the Evidence agent's accuracy?</summary>
+Every mock screenshot has a ground-truth JSON. I run the agent on each one and compare field by field (exact match for money and counts), then report per-field accuracy. There's also a control screen with no issue and an unreadable one, to check it says "unknown" instead of hallucinating.
+</details>
+
+<details><summary>Q: How are images sent to a vision model over an API?</summary>
+As a base64-encoded data URL (`data:image/png;base64,...`) inside the message content, next to the text part. Base64 makes binary safe to put in JSON, at about 33% size overhead. For large images you'd compress or resize first, which matters for riders on prepaid mobile data.
+</details>
+
+<details><summary>Q: Why did you change your schema on Day 2? Isn't that bad planning?</summary>
+It's normal: the first version met real-shaped data. Weekly payout screens show totals, not individual orders. Because the schema is covered by tests, the change was safe: I added tests for the new case first, then refactored, and all the old tests still passed.
+</details>
+
+### Live run on the real model (later on Day 2)
+
+**Provider switch.** Nebius sign-up requires a bank card, so development now uses **NVIDIA's free API** (build.nvidia.com, no card). It's OpenAI-compatible, so only `.env` changed:
+`NEBIUS_BASE_URL=https://integrate.api.nvidia.com/v1` plus an `nvapi-…` key. Text model: `nvidia/nemotron-3-super-120b-a12b`. Vision: `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` ("omni" = multimodal). ⚠️ **The hackathon requires the final submission to run on Nebius**, so we switch back by Day 20. This is why putting the provider in config (Day 1) paid off.
+
+**Results against the ground truth (first real measurement):**
+| Screen | Result |
+|---|---|
+| Blinkit rate cut, Zomato long-distance order | ✅ Perfect |
+| Swiggy missing bonus | Numbers right, but the deduction reason was dropped. **The first run read the ₹0 bonus as ₹600 paid**, which hid the planted issue. |
+| Zepto clean, Instamart mismatch | `order_earnings` missed tips or long-distance pay, which **hid Instamart's real ₹80 gap** |
+| Zomato deduction | Crashed on `"orders": null` → **fixed** (nulls are now treated as "not shown") |
+| Swiggy order | `#` kept in the order ID |
+| **Blurry** | 🚨 **Hallucinated an entire statement** (2024 dates, 47 orders, ₹14,110) instead of saying "unknown" |
+
+### More bugs and surprises
+- **HTTP 503 "ResourceExhausted"** from the free server crashed the first batch run. Fix: set the OpenAI SDK's `max_retries=6` (it retries 429 and 5xx errors with **exponential backoff**), and the runner now catches API errors per image, so one failure doesn't kill the batch.
+- **The model ignored our "unknown" escape hatch.** Telling a model "say unknown if you can't read it" isn't enough. You need independent checks in code. (That's Day 3.)
+- **Temperature 0 isn't fully deterministic.** The same image gave different bonus amounts on two runs. Large models on shared GPUs can still vary because of batching and floating-point effects.
+
+### More concepts
+
+**8. Retries with exponential backoff**
+When a server says "busy" (429 or 503), wait and try again, doubling the wait each time (e.g. 0.5 s → 1 s → 2 s …), usually with random **jitter** so thousands of clients don't all retry at the same moment. Only retry errors that are *temporary* (5xx, 429, timeouts), never 400 "bad request", which will fail again. And make sure a retry is safe: re-reading a screenshot is harmless, but re-*sending* an appeal isn't (that needs idempotency).
+
+**9. Hallucination and why prompts alone can't prevent it**
+A model forced to answer will often produce something *plausible* rather than admit uncertainty. Defences, from weakest to strongest:
+- prompt instructions ("say unknown")
+- **sanity checks in code** (dates must be recent, line items must roughly add up to the net, amounts within normal ranges)
+- **self-consistency** (read twice and compare)
+- an **image-quality pre-check** (e.g. blur detection) before calling the model
+- **a human confirming** the extracted numbers
+
+PayCheck will use several of these together (**defence in depth**).
+
+**10. Measure, don't guess**
+Two of seven perfect sounds bad, but it tells us *exactly* what to fix, and every fix can be re-measured. Without ground-truth data we'd only have "it seems to work".
+
+### More interview questions
+<details><summary>Q: What happened when you first ran your vision model on real data?</summary>
+2 of 7 screens were perfect. The others showed specific issues: missed line items that hid a real ₹80 underpayment, dropped deduction reasons, and, worst of all, a blurry image where the model invented a full statement instead of saying it couldn't read it. Because I had ground-truth data I could measure this exactly, and each problem became a concrete task for the next day.
+</details>
+
+<details><summary>Q: How do you handle LLM hallucinations in a system where accuracy really matters?</summary>
+In layers. Prompts give the model an explicit "unknown" option, but it doesn't always use it. Code checks for plausibility (dates, totals adding up, ranges). The image can be read twice and compared. And the user confirms the extracted numbers before anything acts on them. The deterministic Auditor never trusts unconfirmed data.
+</details>
+
+<details><summary>Q: How do you handle a flaky third-party API?</summary>
+Retry only temporary errors (429, 5xx, timeouts) with exponential backoff and jitter. Cap the attempts. Isolate failures so one bad call doesn't crash a batch. Only retry operations that are safe to repeat, and make side-effecting ones idempotent.
+</details>
+
+<details><summary>Q: Your hackathon requires Nebius but you developed on NVIDIA's API. Isn't that a problem?</summary>
+No. Both are OpenAI-compatible, and the provider URL, key and model names live in configuration, not code. Switching is a `.env` change plus a re-run of the tests and accuracy script. I did it to avoid being blocked on account setup, and it's scheduled before deployment.
+</details>
+
+### Open items carried forward
+- [ ] Day 3: fix the accuracy issues listed in `ROADMAP.md` (hallucination guard first).
+- [ ] Before Day 20: create a Nebius account (card needed), redeem `NEBIUS-DEVPOST-GLOBAL26` plus the Builders Program credits, and switch `.env` back.
+- [ ] Regenerate the NVIDIA key at some point (it was pasted into a chat).
+- [ ] Optional: add real payout screenshots, with personal details blurred.
+
+---
+
+## Decisions: free, provider-neutral setup + portfolio focus (Sep 24, 2026)
+
+### What changed
+- **Purpose clarified:** PayCheck is a **portfolio project** (for interviews), using mock data only. Hackathon submission is optional, because Nebius requires a card.
+- **Provider-neutral config:** `NEBIUS_API_KEY` / `NEMOTRON_*` became `LLM_BASE_URL`, `LLM_API_KEY`, `TEXT_MODEL`, `VISION_MODEL`. The default provider is **Ollama on this Mac** (free, private, no key).
+- **`--provider` flag** (`ollama | nvidia | gemini | groq | nebius`) in `scripts/check_llm.py` (renamed from `hello_nebius.py`) and in the new `scripts/score_evidence.py`. The providers are defined in `PROVIDERS` in `config.py`.
+- **`scripts/score_evidence.py`:** scores a vision model against the ground-truth screens (field accuracy %, whether it refused the blurry image, seconds per image) and saves results to `data/scores/`.
+- Downloading the local vision models: `qwen2.5vl:7b` and `llama3.2-vision:11b`.
+
+### Concepts explained
+
+**1. Everything is OpenAI-compatible**
+Ollama, NVIDIA, Gemini, Groq and Nebius all implement the same chat-completions API, so one client works with all of them. Only the **base URL, key and model name** change. That's why comparing models became a flag instead of a rewrite.
+
+**2. Local vs cloud models: the trade-off**
+| | Local (Ollama) | Cloud free tier (Gemini, Groq) |
+|---|---|---|
+| Cost | Free forever | Free, with limits |
+| Privacy | Data never leaves the machine | Free tiers may use your data (Gemini) |
+| Quality | Smaller models (7–11B) | Bigger, usually more accurate |
+| Speed | Depends on the laptop | Groq is very fast |
+| Reliability | No outages or rate limits | 429 and 503 errors, and terms can change |
+
+**3. Choosing a model with evidence**
+Instead of picking by reputation, run every candidate on the **same labelled test set** and compare accuracy, refusal behaviour and latency. The comparison table is itself a portfolio artefact.
+
+### Interview questions
+<details><summary>Q: Which model did you use and why?</summary>
+I didn't pick by reputation. I built a scoring script over labelled mock screenshots and compared local models (Qwen2.5-VL, Llama 3.2 Vision), NVIDIA's Nemotron, and free cloud tiers on field accuracy, refusing unreadable images, and latency. Gemini 3.5 Flash won on accuracy (98.8%), ahead of Qwen 3.8 on Groq (94.1%), Nemotron Nano Omni (91.8%) and local Qwen2.5-VL 7B (81%). The more useful finding was that **none of them** refused a blurry screenshot, and they all made the same mistakes. That told me the fixes belonged in code (a quality guard, line-item extraction, doing sums in Python), not in picking a different model.
+</details>
+
+<details><summary>Q: How would you handle sensitive user data like payslips?</summary>
+In a real deployment I'd keep the images on infrastructure I control, such as a self-hosted open model, rather than a free cloud tier whose terms allow training on inputs. PayCheck is built so that's a config switch (the provider URL), not a code change. For the portfolio demo I use only synthetic screenshots.
+</details>
+
+<details><summary>Q: How did you keep costs at zero?</summary>
+The math is plain code, which costs nothing. LLMs are only used to read screenshots and write explanations. The provider is swappable, so I develop on local Ollama or free tiers. Retries with backoff handle rate limits on the free tiers.
+</details>
+
+### Open items carried forward
+- [x] Finish the model comparison (see the next entry).
+- [x] Put the comparison table in the README.
+- [ ] Then continue with Day 3 (hallucination guard first).
+
+---
+
+## Model comparison run (Sep 24, 2026)
+
+### What changed (files)
+- `scripts/score_evidence.py`: new `--delay` flag that waits between images to stay under free-tier rate limits.
+- `data/scores/`: one JSON result per model.
+- `README.md`: a "Choosing the vision model" table.
+- `.env`: Gemini and Groq keys added (git ignores this file).
+
+### Commands used
+```bash
+uv run python scripts/score_evidence.py --provider gemini --model gemini-3.5-flash --delay 15
+uv run python scripts/score_evidence.py --provider groq   --model qwen/qwen3.8-27b --delay 3
+uv run python scripts/score_evidence.py --provider nvidia --model nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+uv run python scripts/score_evidence.py --provider ollama --model qwen2.5vl:7b
+```
+
+### Results
+| Model | Field accuracy | Refused blurry | s / image |
+|---|---|---|---|
+| Gemini 3.5 Flash (free tier) | 98.8% | No | 21.6 |
+| Qwen 3.8 27B (Groq) | 94.1% | No | 29.4 |
+| Nemotron 3 Nano Omni (NVIDIA) | 91.8% | No | 45.8 |
+| Qwen2.5-VL 7B (local) | 81.0% | No | 18.2 |
+
+### Concepts and decisions explained
+
+**1. Shared failures point to the design, not the model**
+When four different models from four vendors make the same mistake, swapping models won't fix it. All four invented a statement for the blurry screen, most left the tip line out of `order_earnings`, and all copied the "Adjustment" label into `reason`. Those are prompt and schema problems, so they get fixed in code.
+
+**2. Label vs reason**
+A deduction row saying "Adjustment – ₹150" has a *label*, not an *explanation*. With only a `reason` field, the model fills it with the label and the unexplained deduction looks explained. Fix: separate `label` and `reason` fields, or have the Auditor treat vague labels as unexplained.
+
+**3. Free-tier quotas are per model, per day**
+Gemini's free tier allows 20 requests per model per day. The SDK's automatic retries (6 per request) used up `gemini-3.8-flash`'s quota within a single run. Retries protect you from short spikes but make a daily cap worse. Pacing requests (`--delay`) keeps one run to 8 requests.
+
+### Bugs / surprises and how they were fixed
+- **Gemini 429 "quota exceeded"** → it was the daily cap, not a per-minute limit. Switched to `gemini-3.5-flash` (separate quota) with a 15s delay. The invalid 3.8 result was deleted.
+- **`gemini-2.5-flash` returns 404** → retired for new API keys.
+- **Groq no longer lists Llama 4 vision models** → sent a one-image test to `qwen/qwen3.8-27b` first; it reads images.
+- **Llama 3.2 Vision won't load** → Ollama 0.34.3 says `unknown model architecture: 'mllama'`. Dropped from the comparison. The 8 GB model is still on disk.
+- **Local Qwen adds `Z` (UTC) to IST times** → it shifts times by 5.5 h, and one screen failed validation. Another reason not to use it as the default.
+
+### Interview questions
+<details><summary>Q: Your best model scored 98.8%. Why not just ship it?</summary>
+Because accuracy on readable screens isn't the risk. It confidently made up a full payout statement from a blurry image, and so did every other model. For a tool whose output becomes a formal complaint, one made-up number is worse than "I can't read this". So the guard lives in code: image-quality checks, sanity checks (dates near today, line items that add up to the net pay), and asking the worker to confirm.
+</details>
+
+<details><summary>Q: How do you work with free-tier rate limits?</summary>
+First, read the actual error: Gemini's 429 named a per-day quota of 20 requests per model, and automatic retries made that worse by spending it. Then pace requests, keep retries for short spikes only, and keep the provider swappable so a quota or deprecation (like `gemini-2.5-flash` being retired) is a config change.
+</details>
+
+### Open items carried forward
+- [ ] Day 3: hallucination guard first, then the items added to `ROADMAP.md` (label vs reason, timezone).
+- [x] Decide the default `VISION_MODEL` for development → **NVIDIA Nemotron** (`.env` switched). Gemini 3.5 Flash is the most accurate but allows only 20 requests per day, so it's used for final scoring runs instead.
+- [ ] Optional: delete `llama3.2-vision:11b` (`ollama rm llama3.2-vision:11b`) to free 8 GB.
+
+---
+
+## Day 3 — Evidence agent accuracy pass (Sep 25, 2026)
+
+### What changed (files)
+- `src/paycheck/image_quality.py` (new): `quality_problem(image)` rejects files that aren't images, images under 300 px wide, and blurry images, **before** any model is called.
+- `src/paycheck/schemas.py`:
+  - `EarningsLine` and `PayoutStatement.earnings_lines`. `order_earnings` is now summed from the lines in Python.
+  - `Deduction.label` (the row text as shown). Code decides `reason`: a specific label ("Platform fee") counts as the reason, a vague one ("Adjustment", "Other") means unexplained.
+  - `Order.order_id` drops a leading `#`. `Order.completed_at` is always India time (`Asia/Kolkata`), whatever zone the model attached.
+- `src/paycheck/evidence.py`:
+  - `extract(..., reads=1, today=None)` runs the quality check first, then the model, then sanity checks.
+  - `EvidenceResult.warnings`: totals that don't add up, dates in the future or more than a year old, a pay period over 31 days, and (with `reads=2`) fields that changed between two reads.
+  - `confirmation_text(result)`: the plain-language message the worker confirms ("Is this correct? Reply YES…"). Unreadable screens get "please send a clearer photo". `rupees()` formats Indian style (₹1,23,456).
+  - Prompt now asks for every earnings row plus a deduction `label`, and no totals.
+- `scripts/score_evidence.py`: compares times by clock time. `scripts/extract.py`: prints the worker message too.
+- `pyproject.toml`: Pillow moved from dev to runtime dependencies (the app now uses it).
+- Tests: 19 → 43.
+
+### Commands used
+```bash
+uv run pytest -q
+uv remove --dev pillow && uv add pillow
+uv run python scripts/score_evidence.py --provider nvidia --model nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+```
+
+### Results (same model, same 8 screens)
+| | Day 2 | Day 3 |
+|---|---|---|
+| Field accuracy | 91.8% | **97.6%** (83/85) |
+| Blurry screen refused | No (made up a statement) | **Yes**, in 0.0 s with no model call |
+| Seconds / image | 45.8 | 31.1 |
+
+Remaining misses: the Swiggy bonus `paid_amount` read as ₹600 instead of ₹0 (the same misread as Day 2), and a Zepto "Bag & T-shirt EMI" classed as `penalty` instead of `other`. The bonus misread is **caught**: the totals no longer add up (₹4,120 + ₹600 − ₹10 ≠ ₹4,110), and a live two-read run flagged `incentives[0].paid_amount` as changed.
+
+### Concepts and decisions explained
+
+**1. Measure the image, don't ask the model**
+Asking a model "can you read this?" failed on Day 2: all four models said yes to a blurry image. A **Laplacian** is a small edge-detecting filter. Sharp text has strong edges, so the variance of the filtered image is high, and blur smooths edges away, so it drops. Two details mattered: resize to a fixed width first (otherwise phone resolution changes the score), and use an offset of 128 so negative edge values aren't clipped to zero. That widened the gap from about 3× to about 10× (blurry 42 vs sharp 439–568). The threshold of 100 leaves room on both sides.
+
+**2. Let the model read, let code decide**
+Every fix today follows the same pattern: move a judgement out of the model into code.
+- *Sums:* the model lists rows; Python adds them up. It can't "forget" the ₹180 long-distance line any more.
+- *"Is this deduction explained?":* the model copies the label; a list of vague labels decides. My first prompt ("a vague label isn't a reason") made Nemotron drop *every* reason, including "Platform fee". The live run showed this, and the fix was to stop asking the model at all.
+- *Timezones:* the screen shows India time, so code sets India time and ignores whatever zone the model wrote.
+
+**3. Warnings, not rejections**
+"Totals don't add up" can mean a misread, or that the platform really underpaid (the Instamart ₹80 gap). Rejecting it would throw away the very evidence PayCheck exists to find. So sanity checks produce **warnings** that the worker checks in the confirmation step, and the Auditor (Day 4) decides what they mean.
+
+**4. Two reads, and comparing the right things**
+Even at temperature 0, a model can give different answers for the same image. `reads=2` compares the two replies field by field. My first version also compared *computed* fields, so one misread showed up three times (`paid_amount`, `shortfall`, `computed_net`). Pydantic's `model_dump(exclude_computed_fields=True)` limits the comparison to what the model actually read. It's off by default because it doubles cost and time.
+
+**5. Confirm with the worker before auditing**
+The confirmation message is plain language, uses Indian number format, marks unexplained deductions "(no reason given)" and lists warnings. It's the human check between the model and anything that becomes a complaint. The actual reply handling comes with the bot (Day 11).
+
+### Bugs / surprises and how they were fixed
+- **First live run: 87.2%, lower than Day 2.** Two causes: (1) Nemotron dropped the reason for self-explanatory deductions. The Day 2 scores show it did that before too, so the fix was to decide in code from `label`. (2) Zepto once replied with reasoning text and no JSON, which I couldn't reproduce on the rerun (see open items).
+- **A bonus row counted twice**: in one live read, "Weekend bonus ₹0" ended up in both `earnings_lines` and `incentives`. Harmless at ₹0. At ₹600 it would be counted twice, but the net-mismatch warning would catch it.
+- **Existing tests used fake PNG bytes**, which the new quality check (correctly) rejects. The tests now use a real mock screenshot; the model is still faked.
+
+### Interview questions
+<details><summary>Q: How did you stop the model from hallucinating on bad images?</summary>
+I stopped relying on the model for that. Four models from four vendors all "read" a blurry screenshot and made up a statement. So there's a cheap check before the model: variance of the Laplacian, a standard sharpness measure, at a fixed width. The blurry test image scores 42 and real ones score 439–568, so the threshold of 100 has margin on both sides. Blurry images get "please send a clearer photo" and never reach the model, which also saves an API call. After the model, sanity checks catch misreads the image check can't: dates far from today, and totals that don't add up.
+</details>
+
+<details><summary>Q: Accuracy went from 91.8% to 97.6% without changing the model. How?</summary>
+By moving decisions from the model into code. The model lists every earnings row and Python adds them up, instead of the model giving a total and skipping lines. It copies each deduction's label, and code decides whether that label explains anything. Code also sets the timezone and cleans up order IDs. Interestingly, my first prompt fix made accuracy *worse* (87.2%), because telling the model "vague labels aren't reasons" made it drop every reason. The scoring script caught that straight away, which is why I built it before changing anything.
+</details>
+
+<details><summary>Q: Why not reject statements where the numbers don't add up?</summary>
+Because that's often exactly the underpayment we're looking for. In one mock, the line items add up to ₹2,610 but only ₹2,530 was paid. The system can't tell a misread from a real shortfall on its own, so it flags the mismatch, asks the worker to confirm the numbers against their screen, and then the deterministic Auditor treats a confirmed mismatch as a finding.
+</details>
+
+<details><summary>Q: The model is non-deterministic even at temperature 0. How do you handle that?</summary>
+An optional second read compares both replies field by field and lists any field that changed, only for the values the model read (not totals computed from them). In a live run it caught the one field that matters most on that screen: whether a ₹600 bonus was paid. It doubles cost and time, so it's a switch. A sensible default would be to use it on high-stakes screens, such as before drafting an appeal.
+</details>
+
+### Open items carried forward
+- [ ] Zepto once replied with reasoning and no JSON (not reproduced). Consider one automatic retry when a reply has no JSON.
+- [ ] Bonus rows sometimes land in both `earnings_lines` and `incentives`. Consider dropping earnings lines whose label matches an incentive name.
+- [ ] Deduction `type` is sometimes wrong (EMI → `penalty`). It matters to the Auditor on Day 4 only if rules depend on type.
+- [ ] Optional: rescore Gemini 3.5 Flash with the Day 3 fixes (uses 8 of its 20 requests per day).
+- [ ] Carried: regenerate the NVIDIA key, create a Nebius account before Day 20, optionally `ollama rm llama3.2-vision:11b`.
+
+---
+
+## Day 4 — The Auditor (Sep 26, 2026)
+
+### What changed (files)
+- `src/paycheck/auditor.py` (new): deterministic Auditor, with no LLM involved.
+  - `RateCard`: a platform's pay rules **from a date on** (`min_per_order`, `per_km` + `paid_km` = drop or pickup+drop, `long_distance_km`/`long_distance_pay`, `free_wait_minutes`/`wait_pay_per_minute`). A field left out means "rule unknown", and that check is skipped.
+  - `Finding`: `kind`, `category` (`rule_violation` / `rule_change`), `amount`, `detail` (facts with numbers), `rule` (which rule, from which card), and a computed `route` (`advocate` / `collective`).
+  - `AuditReport`: findings, notes, `total_owed` (violations only), `lost_to_rule_changes`.
+  - `audit(evidence_result)`, `audit_statement(...)`, `audit_order(...)`.
+  - 7 finding kinds: `net_shortfall`, `incentive_unpaid`, `unexplained_deduction`, `below_minimum_pay`, `wait_unpaid`, `distance_underpaid` (rule violations) and `rate_cut` (rule change).
+- `data/rate_cards.json` (new): **illustrative** rate cards for the 5 mock platforms. Blinkit has two dated cards (₹25 from 1 Jun, ₹15 from 1 Sep) so a rate cut is visible.
+- `src/paycheck/schemas.py`: an earnings line with the same name as an incentive is dropped, so a bonus can't be counted twice.
+- `scripts/audit_mocks.py` (new): runs the Auditor on every mock's ground truth and prints findings next to the planted issue.
+- `tests/test_auditor.py` (new, 28 tests) + 1 schema test. Tests: 43 → 72.
+- README: new "The Auditor" section. ROADMAP: Day 4 ticked.
+
+### Commands used
+```bash
+uv run pytest -q tests/test_auditor.py   # first run: ModuleNotFoundError (tests written first)
+uv run pytest -q
+uv run python scripts/audit_mocks.py
+```
+
+### Results
+| Mock screen | Planted issue | Auditor finding |
+|---|---|---|
+| Swiggy weekly | ₹600 bonus not paid (41/40) | `incentive_unpaid` ₹600 → advocate |
+| Zomato weekly | ₹150 "Adjustment", no reason | `unexplained_deduction` ₹150 → advocate |
+| Blinkit weekly | rate cut ₹25 → ₹15, paid correctly | `rate_cut` ₹960 (96 × ₹10) → **collective** |
+| Zepto weekly | none (control) | no findings |
+| Instamart weekly | ₹80 missing from net | `net_shortfall` ₹80 → advocate |
+| Swiggy order | 27 min wait, ₹0 wait pay | `wait_unpaid` ₹17 (17 min × ₹1) → advocate |
+| Zomato order | 9.2 km drop, no return pay | `distance_underpaid` ₹20 → advocate |
+
+7/7 correct, with no extra findings. This is on ground truth; image → report end to end comes on Day 5.
+
+### Concepts and decisions explained
+
+**1. Two kinds of "unfair": broken rule vs worse rule**
+A worker paid ₹0 of a ₹600 bonus they earned can appeal: the platform broke its own rule. A worker paid exactly ₹15/order after the minimum dropped from ₹25 can't: nothing was broken. The second still matters, but only in aggregate ("₹/order down 40% in this zone since 1 Sep"). So every finding carries a `category`, and `route` follows from it: violations → Advocate (Day 8), changes → Collective Insights (Day 17). `total_owed` counts only violations, so an appeal never asks for money the rules don't owe.
+
+**2. Rate cards are dated data, not code**
+Rules live in `data/rate_cards.json` with an `effective_from` date. The Auditor picks the card in effect on the statement's start date (or the order's date) and compares it with the card it replaced. That one design gives three things: old statements are judged by old rules (an August Blinkit week is `below_minimum_pay` ₹648 under the ₹25 card), rate cuts are detected by diffing two cards, and the Rights Researcher (Day 7) can add real cards without code changes. A rate change is reported for 90 days, and after that it's just the rate.
+
+**3. Unknown rule = skip, never guess**
+Every rate card field is optional. Blinkit's card says nothing about waiting pay, so a 40-minute Blinkit wait produces no finding. Guessing a rule would produce confident, wrong appeals, and a wrong appeal costs the worker credibility with support. Platforms with no card at all (Rapido today) still get the checks that need no rules (bonus paid, deductions explained, totals add up), plus a note saying the rest wasn't checked.
+
+**4. Tolerance, and which direction counts**
+Gaps of ₹1 or less are ignored (per-order rounding). Being paid *more* than the lines add up to is a note, not a finding: it usually means a row wasn't read, and it's never something to appeal.
+
+**5. What weekly screens can and can't prove**
+Weekly screens give totals, not orders. So the minimum-pay check on a statement can only test the average: 96 orders must earn at least 96 × minimum. One order paid below minimum inside a good week is invisible there. Order screens are checked one by one.
+
+**6. Checks don't overlap, so money isn't double-claimed**
+`net_shortfall` compares line items with the net paid, using the bonus amount *paid*. `incentive_unpaid` compares promised with paid. They measure different gaps, so the ₹600 bonus appears once. The same reasoning led to today's schema fix: a bonus row read as both an earnings line and an incentive would have made the clean Zepto screen show a **false ₹400 shortfall**. That was a Day 3 open item that became a real bug once the Auditor existed.
+
+### Bugs / surprises and how they were fixed
+- **Double-counted bonus → false shortfall.** Found by thinking through how Day 3's "bonus lands in both lists" live-read behaviour would flow into `net_shortfall`. Fixed test-first in `PayoutStatement`: earnings lines named like an incentive (case/space-insensitive) are dropped before summing.
+- **A test that contradicted itself:** "a card without wait rules skips the wait check" used a Blinkit order dated 19 Sep, which also (correctly) triggered the Sep rate cut. Moved the order to December, outside the 90-day window. The test was wrong, not the code.
+- The Zomato deduction reads "deducted as 'other'" on ground truth because the truth JSON has no `label`. In a live read it will say "Adjustment".
+
+### Interview questions
+<details><summary>Q: Why is the Auditor plain Python and not the LLM?</summary>
+Because a pay claim has to be exactly right and reproducible. LLMs make arithmetic slips and give different answers on reruns (Day 3 showed that even at temperature 0). The Auditor is deterministic: same statement + same rate card = same findings, every time, and each finding says which rule from which dated card it used. The LLM's job (Day 5) is only to explain those findings in the worker's language, and it gets the numbers, it doesn't produce them.
+</details>
+
+<details><summary>Q: How do you distinguish underpayment from a policy the worker just doesn't like?</summary>
+Every finding is either a `rule_violation` (paid less than the platform's own rule in effect at that date) or a `rule_change` (paid correctly, but the rule got worse versus the previous card). Only violations go to appeals. Changes go to the collective layer, because they're a fact about the platform, not a mistake in one payout. The Blinkit mock shows this: paid correctly at ₹15, but that's ₹960 less over 96 orders than a month earlier.
+</details>
+
+<details><summary>Q: What happens when you don't know a platform's rules?</summary>
+Every rule field is optional, and a missing rule means the check is skipped with a note, not guessed. The checks that need no outside rules still run: a met bonus target must be paid, every deduction must be explained, and the line items must add up to the net paid. Those catch 3 of the 6 planted issues with no rate card at all.
+</details>
+
+<details><summary>Q: How did you test it?</summary>
+Tests first (the first run failed on the missing module), then code. One parametrized test runs all 7 labelled mock screens and asserts the exact list of (kind, amount), so any extra finding fails the test as well as a missing one. The rest cover the edges: tolerance, overpayment, target not met, card chosen by date, rate change window, missing trip data, unknown rules, no rate card.
+</details>
+
+### Open items carried forward
+- [ ] Rate cards are illustrative. Day 7: Rights Researcher sources real ones (with URLs in `source`).
+- [ ] Unexplained deduction cites a generic rule. Day 7: attach the actual legal basis (Karnataka gig-workers law) once researched and verified.
+- [ ] Rate cut `amount` is only known for a cut minimum. Per-km and waiting-pay cuts are reported with no amount (would need per-order km/wait data; GPS on Day 13).
+- [ ] Deduction `type` misreads (EMI → penalty) still don't matter: no rule uses `type` yet.
+- [ ] Carried from Day 3: retry when a reply has no JSON; regenerate the NVIDIA key; Nebius account before Day 20.
+- [ ] Day 1–4 work is still uncommitted.
+
+---
+
+## Day 5 — The Explainer + end-to-end CLI (Sep 27, 2026)
+
+### What changed (files)
+- `src/paycheck/explainer.py` (new): `explain(report, language=...)` → `Explanation(text, source="model"|"template", problem)`.
+  - The system prompt gives the model the audit JSON and strict rules: use only amounts in the check, say the amount owed first, violations = "you can appeal", rule changes = "counted with other workers", no jargon, under 120 words.
+  - **Number guard** in code: `amounts_in()` finds every ₹ / Rs / INR amount in the reply; `unsupported_amounts()` rejects any amount not in the audit (findings, totals, details, rules, notes). The reply must also contain `total_owed` when it's above 0.
+  - Any failure (invented amount, missing amount owed, empty reply, API error, no `TEXT_MODEL`) → `template_text()`: the same findings in fixed wording. `<think>` blocks are stripped first.
+- `scripts/check_pay.py` (new): the end-to-end CLI. Screenshot → "what I read" → worker confirms (or `--yes`) → audit → report. `--truth <mock>` uses ground truth (no vision call), `--all` runs every mock, `--language Hindi` etc.
+- `tests/test_explainer.py` (new, 13 tests incl. parametrized ones). Tests: 72 → 96.
+- README: new "The Explainer" section. ROADMAP: Day 5 ticked.
+
+### Commands used
+```bash
+uv run pytest -q tests/test_explainer.py   # tests first
+uv run pytest -q                           # 96 passed
+uv run python scripts/check_pay.py --truth swiggy_weekly_missing_bonus --yes
+uv run python scripts/check_pay.py --truth swiggy_weekly_missing_bonus --yes --language Hindi
+uv run python scripts/check_pay.py data/mock_screens/swiggy_weekly_missing_bonus.png --yes   # live vision read
+```
+
+### Results (ground truth → audit → Nemotron report)
+| Mock | Audit | Report (model, passed the guard) |
+|---|---|---|
+| Swiggy weekly | `incentive_unpaid` ₹600 | "You are owed ₹600.00 … promised a weekend bonus but didn't pay it … you can appeal" |
+| Zomato weekly | `unexplained_deduction` ₹150 | "took ₹150 off your payout without saying why" |
+| Blinkit weekly | `rate_cut` ₹960 (collective) | "paid according to the new rates … not an individual mistake … adding it to other workers' reports" |
+| Zepto weekly | none | "correct and nothing is owed" |
+| Instamart weekly | `net_shortfall` ₹80 | "You are owed ₹80" |
+| Swiggy order | `wait_unpaid` ₹17 | "owes you ₹17.00 for the extra waiting time" |
+| Zomato order | `distance_underpaid` ₹20 | "paid less than its own distance rules" |
+
+7/7 correct tone and category, all from the model (no template fallbacks). Hindi output for the Swiggy mock kept ₹600 and passed the guard.
+
+### Concepts and decisions explained
+
+**1. The LLM explains, code decides**
+Day 4 made the Auditor deterministic. Day 5 keeps that line: the model only rewrites findings into friendly words. It never sees the screenshot and never computes. That's what makes the output checkable.
+
+**2. Verify the output, don't just trust the prompt**
+The prompt says "never invent a number", but a prompt is a request, not a guarantee. So code extracts every amount in the reply and checks it against the set of amounts the audit actually contains. This is a cheap, exact hallucination check that works in any language, because the digits stay Latin (₹600) even in Hindi text.
+
+**3. A template fallback instead of an error**
+If the model fails the check, the worker still gets an answer: the same findings in fixed wording. It's stiffer but always correct. `source` and `problem` record which path was used, so we can later measure how often the model fails the guard.
+
+**4. The confirm step sits before the audit**
+The CLI shows "what I read" and waits for YES before auditing. A wrong read would produce a confident, wrong appeal, and that is worse than asking one question.
+
+### Bugs / surprises and how they were fixed
+- **Double period** in audit sentences ("… rule.." ) when the rule text already ended with a full stop → `rule.rstrip('.')` in the template.
+- **EOF crash** in the interactive confirm prompt when input is piped / closed → treated as "no" ("Stopped: fix the numbers and send again").
+- **Live read surprise:** on the real Swiggy PNG, Nemotron read the bonus as *paid ₹600* (truth: ₹0). The two reads disagreed and the sum check flagged a ₹600 gap, so the audit still found ₹600 owed, but as `net_shortfall` instead of `incentive_unpaid`. The money is right, the reason is wrong. This is exactly what the confirm step is for, and it shows the Day 3 multi-read warnings earning their keep.
+- The model copies decimals from the JSON ("₹600.00"). Harmless (the guard compares values, not strings) but reads a bit stiff.
+
+### Interview questions
+<details><summary>Q: How do you stop the LLM from hallucinating money amounts?</summary>
+Two layers. The prompt forbids new numbers, and code enforces it: every ₹ amount in the reply is parsed and must exist in the audit, and the amount owed must be present. If not, we discard the model text and use a template built from the same findings. The model can make the wording better, never the numbers worse.
+</details>
+
+<details><summary>Q: Why not just use the template always?</summary>
+The template is correct but robotic and English-only. The model gives short, friendly text in the worker's own language (Hindi, Kannada, Tamil), which matters for workers who don't read English well. The guard lets us get that benefit without the risk.
+</details>
+
+<details><summary>Q: How did you test an LLM component deterministically?</summary>
+With a fake client that returns fixed replies: a good one, one with an invented amount, one missing the amount owed, an empty one, one with a `<think>` block, and one that raises. Each asserts which path (`model` or `template`) was taken. Live model runs on the 7 mocks were a manual check on top.
+</details>
+
+### Open items carried forward
+- [ ] Live vision reads still misread the Swiggy bonus sometimes → the reason can be wrong even when the amount is right. Consider preferring the incentive row when the gap equals an incentive amount.
+- [ ] Format amounts as the Auditor does (₹600, not ₹600.00) in the prompt input.
+- [ ] Only English and Hindi checked. Try Kannada / Tamil before the demo.
+- [ ] Carried: real rate cards + legal basis (Day 7), retry on no-JSON reply, regenerate the NVIDIA key, Nebius account before Day 20.
+- [ ] Day 1–5 work is still uncommitted.
+
+---
+
+<!-- Template for the next days:
+
+## Day N — <title> (<date>)
+### What changed (files)
+### Commands used
+### Concepts and decisions explained
+### Bugs / surprises and how they were fixed
+### Interview questions
+### Open items carried forward
+-->

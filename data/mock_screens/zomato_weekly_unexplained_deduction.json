@@ -1,0 +1,21 @@
+{
+  "platform": "zomato",
+  "period_start": "2026-09-07",
+  "period_end": "2026-09-13",
+  "order_count": 52,
+  "order_earnings": "5620.00",
+  "deductions": [
+    {
+      "type": "cash_collected",
+      "amount": "1150.00",
+      "reason": "Cash collected (COD)"
+    },
+    {
+      "type": "other",
+      "amount": "150.00",
+      "reason": null
+    }
+  ],
+  "incentives": [],
+  "reported_net": "4320.00"
+}

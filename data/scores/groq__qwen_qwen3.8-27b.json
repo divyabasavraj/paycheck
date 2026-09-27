@@ -1,0 +1,67 @@
+{
+  "model": "qwen/qwen3.8-27b",
+  "endpoint": "https://api.groq.com/openai/v1",
+  "accuracy": 94.11764705882354,
+  "refused_unreadable": false,
+  "avg_seconds": 29.3697898907501,
+  "screens": [
+    {
+      "name": "swiggy_weekly_missing_bonus",
+      "seconds": 1.591839125000206,
+      "checked": 15,
+      "mistakes": [
+        "deductions[0].type: got other, expected platform_fee"
+      ]
+    },
+    {
+      "name": "zomato_weekly_unexplained_deduction",
+      "seconds": 30.633146625000336,
+      "checked": 14,
+      "mistakes": [
+        "deductions[1].reason: got 'Adjustment', expected None"
+      ]
+    },
+    {
+      "name": "blinkit_weekly_rate_cut",
+      "seconds": 33.79452037500005,
+      "checked": 8,
+      "mistakes": [
+        "incentives: 1 items, expected 0"
+      ]
+    },
+    {
+      "name": "zepto_weekly_clean",
+      "seconds": 34.22389529200018,
+      "checked": 15,
+      "mistakes": [
+        "order_earnings: got 2944.0, expected 3064.00"
+      ]
+    },
+    {
+      "name": "instamart_weekly_net_mismatch",
+      "seconds": 33.77746458399997,
+      "checked": 11,
+      "mistakes": [
+        "deductions[0].reason: got None, expected 'Platform fee'"
+      ]
+    },
+    {
+      "name": "swiggy_order_wait_unpaid",
+      "seconds": 33.67234783399999,
+      "checked": 11,
+      "mistakes": []
+    },
+    {
+      "name": "zomato_order_long_distance",
+      "seconds": 33.65158233300008,
+      "checked": 11,
+      "mistakes": []
+    },
+    {
+      "name": "swiggy_weekly_blurry",
+      "seconds": 33.613522957999976,
+      "refused": false,
+      "error": null
+    }
+  ]
+}
