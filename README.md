@@ -62,6 +62,13 @@ The rate cards are illustrative until the Rights Researcher (Day 7) sources real
 
 End to end: `uv run python scripts/check_pay.py path/to/screen.png` reads the screenshot, asks the worker to confirm the read, audits it and explains it. `--truth <mock>` skips the vision call, `--all` runs every mock, `--language Hindi` changes the report language.
 
+## The Orchestrator
+`src/paycheck/orchestrator.py` takes one message and returns one reply. A screenshot goes to the Evidence agent and waits for the worker's YES. YES runs the Auditor and the Explainer. HISTORY, a language name, and help are answered directly. Routing is keyword-based code, not an LLM: there are only a few choices, and the confirm step must never be skipped because a model misread the worker's intent.
+
+`src/paycheck/memory.py` keeps per-worker state in SQLite (`data/paycheck.db`, gitignored): language, the read waiting for confirmation, every confirmed audit, and a queue of findings for the agent that acts on them (violations → Advocate, rule changes → Collective). The same payout sent twice is stored once, so nothing is claimed twice.
+
+Try it: `uv run python scripts/chat.py --fresh`, then `/truth swiggy_weekly_missing_bonus` (or `/image path.png` for a live read), `yes`, `history`, `hindi`.
+
 ## Principles
 - The LLM never does pay math. All arithmetic lives in the deterministic Auditor.
 - We use only data the worker uploads. There is no platform scraping.

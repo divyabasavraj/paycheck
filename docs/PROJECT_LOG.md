@@ -791,6 +791,90 @@ With a fake client that returns fixed replies: a good one, one with an invented 
 
 ---
 
+## Day 6 — The Orchestrator + per-worker memory (Sep 28, 2026)
+
+### What changed (files)
+- `src/paycheck/orchestrator.py` (new): `Orchestrator.handle(Message) -> Reply`. One message in, one reply out, with `Reply.agent` saying who answered (`evidence`, `auditor`, `memory`, `orchestrator`).
+  - Image → Evidence agent → the read is stored as *pending* → "Is this correct?"
+  - `yes` / `haan` / `हाँ` → Auditor → saved → Explainer in the worker's language. `no` / `nahi` → pending read thrown away.
+  - `history`, a language name (`hindi`, `ಕನ್ನಡ`...), anything else → help.
+  - `detect_intent()` is plain keyword matching (English, Hinglish, Devanagari).
+  - Agents are **injected** (`read_screen=`, `explain=`), so tests use fakes and never hit the network.
+- `src/paycheck/memory.py` (new): SQLite store with 3 tables:
+  - `workers`: language + the pending read (EvidenceResult as JSON).
+  - `audits`: every confirmed audit, `UNIQUE(worker_id, platform, subject)` so the same payout sent twice is stored once.
+  - `queue`: each finding, tagged `advocate` or `collective` by its route. Day 8 (Advocate) and Day 17 (Collective) will read from here.
+- `scripts/chat.py` (new): terminal chat that behaves like the future WhatsApp bot. `/truth <mock>` (no vision call) or `/image <path>` (live read).
+- `tests/test_orchestrator.py` (new, 35 tests). Tests: 96 → 131.
+- `.gitignore`: `data/paycheck.db`. README: "The Orchestrator" section. ROADMAP: Day 6 ticked.
+
+### Commands used
+```bash
+uv run pytest -q tests/test_orchestrator.py   # tests first: failed on missing modules
+uv run pytest -q                              # 131 passed
+printf '/truth swiggy_weekly_missing_bonus\nyes\nhistory\n' | uv run python scripts/chat.py --fresh
+uv run python scripts/chat.py                 # interactive, remembers you in data/paycheck.db
+```
+
+### Results (scripted chat, live Nemotron explainer)
+- Swiggy bonus → "You are owed ₹600" · Swiggy order → "₹17 for the wait time"
+- Same order sent again → explained, plus "You already sent me this one, so I haven't counted it again."
+- `language hindi`, then Blinkit rate cut → reply in Hindi, ₹960, "not a mistake you can appeal alone"
+- `history` → "3 screenshots, owed ₹617" with per-check lines; Blinkit shows "paid ₹960 less after a rate cut"
+
+### Concepts and decisions explained
+
+**1. Why routing is code, not an LLM**
+A worker can do about five things: send a screenshot, say yes, say no, ask for history, change language. Keywords cover that for free, instantly, and the same way every time. The key reason is safety: the YES before an audit is the one step that must not be skipped. If an LLM classified intent, a vague "ok thanks" or a misread Hindi reply could trigger an audit (and later an appeal) of numbers the worker never checked. An LLM intent fallback can come with voice (Day 9), where transcripts are messier, but only for the non-critical intents.
+
+**2. Stateless agents, stateful orchestrator**
+Chat arrives one message at a time. The screenshot and the "yes" are separate HTTP requests, maybe minutes apart, maybe after a server restart. So the Orchestrator writes the pending read to SQLite and reads it back on "yes". The agents themselves remember nothing, which keeps them easy to test and reuse. There's a test that restarts (a new `Memory` on the same file) between the screenshot and the yes.
+
+**3. Why SQLite**
+One file, no server, in the Python standard library, survives restarts, and it's enough for a demo with hundreds of workers. Objects are stored as the same Pydantic models' JSON, so there's no hand-written mapping. Money is stored as **text**, not REAL: floats can't represent ₹0.10 exactly, and a pay auditor that rounds is not trustworthy. Moving to Postgres later is a small change because everything goes through the `Memory` class.
+
+**4. Idempotency: the same payout counted once**
+Workers will send the same screenshot twice ("did it go through?"). Without protection, history would say ₹1,200 owed instead of ₹600, and the Advocate would draft two appeals. The database enforces it with `UNIQUE(worker_id, platform, subject)` + `INSERT OR IGNORE`, so a duplicate is rejected at the data layer, not by code that might forget to check.
+
+**5. A queue between agents**
+Findings aren't acted on in the chat turn. They're written to a `queue` table with their route. The Advocate (Day 8) and Collective Insights (Day 17) read from it later. This decouples them: the chat reply stays fast, and a later agent can fail and retry without the worker resending anything.
+
+**6. Dependency injection for testing**
+`Orchestrator(memory, read_screen=..., explain=...)`. Production uses the real Evidence agent and Explainer. Tests pass a fake reader that returns mock ground truth and an explainer forced onto the template. 35 tests run in about 0.2 s, with no API key.
+
+### Bugs / surprises and how they were fixed
+- **A test that tested the wrong thing:** "history shows money lost to rate cuts" asserted `"owed ₹0" not in text`, but the header correctly says "In total you're owed ₹0." The code was right. I rewrote the assertion to check the line that matters ("₹960 less after a rate cut").
+- **History was misleading for rate cuts:** the Blinkit line said "nothing owed", which is true but hides the ₹960 the worker lost. It now says both.
+- **Hindi Devanagari and punctuation stripping:** the usual `re.sub(r'[^\w\s]', '', text)` turns "हाँ" into just "ह" (checked: Devanagari vowel signs and the chandrabindu aren't `\w`), so "yes" in Hindi would stop matching. Only punctuation at the ends of words is stripped (`strip("!.?,।...")`), and the Devanagari full stop `।` is included.
+- "1 screenshots" → pluralized.
+
+### Interview questions
+<details><summary>Q: How does a multi-agent system keep state across a chat?</summary>
+The agents are stateless functions: screenshot → data, data → findings, findings → text. The Orchestrator is the only stateful part, and it keeps all state in SQLite keyed by worker: the read waiting for confirmation, language, past audits, and a queue of findings for downstream agents. Every message is handled as: load state → route → call one agent → save state → reply. That survives restarts and would work behind several server processes (with Postgres instead of SQLite).
+</details>
+
+<details><summary>Q: Why not let an LLM decide which agent to call?</summary>
+The decision space is tiny and one branch is safety-critical (never audit or appeal without the worker's explicit YES). Keyword routing is free, instant, deterministic and fully testable. An LLM router adds cost, latency and a failure mode (misreading "ok thanks" as consent) for no gain here. I'd add a model only as a fallback for free-form or voice input, and never for the consent step.
+</details>
+
+<details><summary>Q: How do you prevent double-counting when a user sends the same thing twice?</summary>
+Idempotency at the database: a unique key on (worker, platform, subject) and `INSERT OR IGNORE`. The duplicate still gets a reply (the explanation plus "already counted"), but no second audit row and no second queued appeal. Putting the rule in the schema means no future code path can forget it.
+</details>
+
+<details><summary>Q: How did you test the orchestrator without calling the model?</summary>
+Dependency injection. The constructor takes `read_screen` and `explain` functions. Tests pass a fake reader that returns the mock screens' ground truth and an explainer with no model (so it uses the template). That covers routing, memory, queues, duplicates, language, worker isolation and restart persistence in 35 fast, deterministic tests. The live model was checked by hand through `scripts/chat.py`.
+</details>
+
+### Open items carried forward
+- [ ] Fixed replies (help, history, "already sent") are English only. Only the Explainer follows the worker's language. Translate on Day 9.
+- [ ] "Tell me what's different" isn't supported yet: any correction just discards the read. Consider field corrections ("bonus paid 0") later.
+- [ ] Worker ids will be WhatsApp phone numbers (PII). Hash them before storing (Day 21 privacy pass).
+- [ ] Queue items are never marked done: the Advocate (Day 8) will set `status`.
+- [ ] A repeat "yes" on the same payout calls the Explainer model again. It could reuse the stored report text.
+- [ ] Carried: real rate cards + legal basis (Day 7), live-read bonus misclassification, ₹600.00 formatting, Kannada/Tamil check, retry on no-JSON reply, NVIDIA key regeneration, Nebius before Day 20.
+
+---
+
 <!-- Template for the next days:
 
 ## Day N — <title> (<date>)

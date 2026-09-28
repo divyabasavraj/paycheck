@@ -28,7 +28,8 @@ Rule: one day per session. Finish the day, tick it, stop. Continue only when tol
   - ✅ `explainer.py`: model explains the findings; every ₹ in its reply must come from the audit, else a fixed template is used. `scripts/check_pay.py`: screenshot → confirm → audit → report, any language. All 7 mocks correct (English + Hindi checked). 96 tests.
 
 ## Week 2 — Agents that act
-- [ ] **Day 6** — **Orchestrator**: routes messages to agents, per-worker memory (SQLite).
+- [x] **Day 6** — **Orchestrator**: routes messages to agents, per-worker memory (SQLite).
+  - ✅ `orchestrator.py` (keyword routing: screenshot / yes / no / history / language / help) + `memory.py` (SQLite: language, pending read, audits, advocate/collective queue, duplicate payouts counted once). `scripts/chat.py` terminal chat. 131 tests.
 - [ ] **Day 7** — **Rights Researcher** (Tavily): rate cards, incentive terms, state gig-worker laws, grievance channels. Cache results.
 - [ ] **Day 8** — **Advocate**: appeal drafts, human-approval gate. Karnataka escalation ladder: in-app support → IDRC complaint (track 14-day response / 45-day resolution deadlines) → Welfare Board petition.
 - [ ] **Day 9** — Multilingual, voice-first: **Hindi first**, then Bengali + Kannada. Voice note → text (ASR) and text → voice reply (TTS).
