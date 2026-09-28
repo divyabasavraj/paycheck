@@ -875,6 +875,91 @@ Dependency injection. The constructor takes `read_screen` and `explain` function
 
 ---
 
+## Day 7 — The Rights Researcher (Sep 28, 2026)
+
+### What changed (files)
+- `src/paycheck/researcher.py` (new): `Researcher.research(topic, platform=, state=) -> Brief`. Four topics: `rate_card`, `incentives`, `law`, `grievance`.
+  - **Search:** DuckDuckGo (`ddgs`, no key) finds 5 pages. Jina Reader (`r.jina.ai`, no key, handles PDFs) reads the top 3, and `best_passages()` keeps only the paragraphs that share the most words with the query (max 4,000 characters). If `TAVILY_API_KEY` is set, Tavily does both steps instead.
+  - **Read:** the Nemotron text model turns the pages into facts `{claim, url, quote}`. For `rate_card`, it also returns rates `{field, value, url, quote}`.
+  - **Check (code, not the model):** `grounding_problem()` checks that the URL is one of the search results, that the quote is in that page word for word (ignoring case and whitespace), and that every number in the claim is in the quote. Failures go to `brief.rejected` with the reason.
+  - **Rates** come back as `RateCandidate(verified=False)`, only for fields `RateCard` knows. Nothing writes to `rate_cards.json`.
+  - **Cache:** a `research` table in `data/paycheck.db`, keyed by (topic, subject), 7 days. Only model-checked briefs are cached; a failed search raises and is not cached.
+- `scripts/research.py` (new): one topic, or `--demo` (Karnataka law, Swiggy/Blinkit grievance in Karnataka, Swiggy incentives, all 5 rate cards). `--refresh` skips the cache.
+- `tests/test_researcher.py` (new, 48 tests). Tests: 131 → 179.
+- `pyproject.toml`: `httpx` is now a main dependency, and `ddgs` was added. README: "The Rights Researcher" section. ROADMAP: Day 7 ticked, Tavily no longer a prerequisite. `.env.example`: Tavily marked optional.
+
+### Commands used
+```bash
+uv run pytest -q tests/test_researcher.py        # tests first: failed on the missing module
+uv add httpx ddgs
+uv run python scripts/research.py law --state karnataka   # ~90 s, mostly the model
+uv run python scripts/research.py --demo
+uv run pytest -q                                  # 179 passed
+```
+
+### Results (live, DuckDuckGo + Jina + Nemotron via NVIDIA build)
+| Question | Facts kept | Dropped | Quality |
+|---|---|---|---|
+| Karnataka law | 8 | 0 | **Strong.** From the Karnataka bill PDF (`kla.kar.nic.in`) and the ILO copy of the Act: deductions must be explained on the invoice, pay at least weekly with no delay, IDRC for payout and deduction grievances. |
+| Swiggy grievance, Karnataka | 5 | 0 | **Useful.** Deccan Herald on the notified rules: complain **within 7 days** of learning of the violation. Swiggy's own grievance policy PDF: portal and email, 7–30 day resolution. |
+| Blinkit grievance, Karnataka | 0 | 0 | **Correct refusal.** All 5 results were about *customer* complaints, and the model returned nothing rather than stretch them. |
+| Swiggy incentives | 7 | 1 | Blog source (40 h login, <5% rejection, 4.5★, ₹1,000–1,800 weekly). One fact with a made-up quote was dropped. |
+| Rate cards (5 platforms) | 1–7 each | 0–2 | **Weak sources:** mostly `alphareach.tech`, an SEO blog. Platforms don't publish official rate cards. |
+
+### Concepts and decisions explained
+
+**1. No card, no key: DuckDuckGo + Jina Reader instead of Tavily**
+Tavily asked for card details, so I swapped the search step. The Researcher takes `search` as a parameter, so this changed one function and no tests of the agent itself. But DuckDuckGo gives only a ~300-character snippet per result, and the facts that matter are deep in the page (the IDRC deadlines are in section 22 of the Act). So a second step reads the page with Jina Reader and keeps the most relevant paragraphs. That's roughly what Tavily's "advanced" search does for you.
+
+**2. Grounding: the model must quote, and code checks the quote**
+A rights fact is only useful if the Advocate can cite it in an appeal. The model has to copy a quote word for word, and code checks that it's really in the page and that every number in the plain-English claim is in the quote. This is the same idea as the Explainer's amount check (Day 5): the model may rephrase, but it may not add facts. In the live run it caught real hallucinations, e.g. "Swiggy deducts 1% TDS" with a quote that wasn't on the page.
+
+**3. Numbers written as words**
+The Act says "within forty five days", but the model's claim says "45 days". A digits-only check would reject a correct fact. `numbers_in()` also reads English number words ("forty five", "forty-five", "fourteen"). "Forty five" becomes 45 and not also 5, because the tens pass replaces the phrase before units are read.
+
+**4. What grounding can't catch: a misread that uses real numbers**
+The Blinkit quote "₹25–₹50 per order, plus ₹6–₹10 per km beyond about 3 km" produced a candidate `long_distance_pay = ₹6`, but ₹6 is a per-km rate, not a long-distance bonus. Every number is in the quote, so the check passes. The same happened with "pays ₹20 to ₹40" becoming "a minimum of ₹20", and Instamart's "ranges from Rs 15" becoming "guarantees a minimum of ₹15". **This is why rates stay `verified=False` and a person approves them.** A quote check proves the number exists on the page, not that it means what the model says.
+
+**5. The bigger finding: there is no official rate card to find**
+Every rate came from blogs, and platforms don't publish rate cards. That supports the product's core design: the rules that count are the ones on the worker's own payout screen and in-app notices (e.g. Blinkit's "minimum per order ₹15 (was ₹25)"), plus what riders report. The Researcher is strong on **law and grievance channels**, which are public, and weak on rates. That's fine, because the Auditor never needed web rates to be right.
+
+**6. Cache only what's good**
+Only model-checked briefs are cached. If Nemotron was down and the brief holds only raw links, caching it would block a real answer for 7 days. A failed search raises instead of returning an empty brief, so "search is down" is never saved as "there is no law".
+
+### Bugs / surprises and how they were fixed
+- **Tavily needed card details.** Switched to DuckDuckGo + Jina Reader (above). Tavily stays optional.
+- **Jina returned a law firm's disclaimer as the "page"** when the PDF behind it gave a 500 error. `read_page()` now treats Jina's `Warning: Target URL returned error` as unreadable and keeps the search snippet.
+- **Blinkit grievance printed nothing**, because a model-read brief with zero facts showed no links. The script now lists the sources whenever no fact survives.
+- **`"2025,"` parsed as a number with a trailing comma:** the number regex only allows commas between digit groups (`\d+(?:,\d+)*`).
+
+### Interview questions
+<details><summary>Q: How do you stop a research agent from hallucinating facts?</summary>
+Make every fact checkable, then check it in code. The model returns a claim, the source URL and a word-for-word quote. Code verifies that the URL was a search result, the quote is on that page, and every number in the claim is in the quote. Anything that fails is dropped and logged. That catches invented facts and invented numbers. It doesn't catch a real number given the wrong meaning (a per-km rate read as a bonus), so anything that changes money decisions also needs a human.
+</details>
+
+<details><summary>Q: Why not let the researcher update the rate cards automatically?</summary>
+The rate cards drive the Auditor, and the Auditor tells workers they're owed money and drafts appeals. A wrong rate from a blog would make PayCheck accuse a platform of underpaying, and the worker would lose credibility on the appeal. In the live run, 3 of about 15 rate candidates had the right number with the wrong meaning. So rates are candidates with a quote and a link, and a person approves them.
+</details>
+
+<details><summary>Q: Why did you build page reading when the search API returns snippets?</summary>
+Snippets are the first ~300 characters, usually the page's summary. The facts that matter (a 14-day deadline in section 22 of an Act) are deep in the page. So I read the top 3 pages and keep the paragraphs with the most words in common with the query. It's simple keyword overlap, not embeddings. It's cheap, needs no extra model, and was enough to surface the right sections of the Act.
+</details>
+
+<details><summary>Q: How did you test an agent that depends on web search and an LLM?</summary>
+Both are injected. Tests pass a fake search that returns fixed sources and a fake client that returns a fixed JSON reply. That covers grounding, rejections, rate candidates, fallbacks, cache expiry and restart in 48 tests that run in under a second, with no network. The live behaviour was checked by hand with `scripts/research.py --demo`, and those results are in the table above.
+</details>
+
+### Open items carried forward
+- [ ] Source quality isn't ranked: a `.gov.in` Act and an SEO blog count the same. Prefer official domains (`gov.in`, `nic.in`, `ilo.org`, the platform's own site) when the Advocate cites a law (Day 8).
+- [ ] The notified Karnataka rules (Deccan Herald: complain within 7 days) are newer than our INDIA_MARKET notes. Re-check the escalation ladder dates before Day 8.
+- [ ] Blinkit worker grievance channel not found (only customer complaints). Try a narrower query or the platform's own grievance policy PDF, as found for Swiggy.
+- [ ] Each question takes ~90 s, mostly the reasoning model. The cache hides this in the demo; pre-warm with `--demo` before recording.
+- [ ] Rate candidates aren't saved anywhere but the cache. Add a review step (print → approve → write to `rate_cards.json` with the source) if real rates are needed.
+- [ ] Jina keyless is rate-limited (~20 pages/minute). Fine for the demo, not for many users.
+- [ ] Carried from Day 6: fixed replies English-only, hash worker ids, queue status, real rate cards (now: candidates only), Nebius before Day 20.
+
+---
+
 <!-- Template for the next days:
 
 ## Day N — <title> (<date>)

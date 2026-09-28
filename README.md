@@ -10,7 +10,7 @@ Built for the Nebius x NVIDIA Global AI Hackathon (Best Apps and Agents). It run
 | Orchestrator | Routes messages and keeps per-worker memory |
 | Evidence | Screenshot or voice → structured payout data (Nemotron VL) |
 | Auditor | Deterministic pay math, expected vs actual (no LLM arithmetic) |
-| Rights Researcher | Rate cards, incentive terms, gig-worker laws (Tavily) |
+| Rights Researcher | Rate cards, incentive terms, gig-worker laws, grievance channels (web search, every fact quoted) |
 | Advocate | Appeal drafts and escalation. A human approves every send |
 | Coach | Earnings per hour after fuel, by slot and zone |
 | Collective Insights | Anonymized patterns across workers |
@@ -55,7 +55,7 @@ The fixes: a sharpness check before the model (blurry mock scores 42, sharp ones
 - **rule_violation**: paid less than the rules say (bonus not paid, unexplained deduction, totals that don't add up, below minimum, unpaid waiting, distance underpaid). Goes to the Advocate for an appeal.
 - **rule_change**: paid correctly, but the rate card got worse (e.g. Blinkit minimum ₹25 → ₹15 = ₹960 less over 96 orders). Goes to Collective Insights, since one worker can't appeal a rate card.
 
-The rate cards are illustrative until the Rights Researcher (Day 7) sources real ones. A rule a card doesn't state is skipped, not guessed. `uv run python scripts/audit_mocks.py` shows the findings for every mock screen.
+The rate cards are illustrative until real ones are sourced (the Rights Researcher finds candidates; a person approves them). A rule a card doesn't state is skipped, not guessed. `uv run python scripts/audit_mocks.py` shows the findings for every mock screen.
 
 ## The Explainer
 `src/paycheck/explainer.py` turns the Auditor's findings into a short message in the worker's language (Nemotron text model). The model gets the numbers; it never makes them. Before the worker sees the reply, code checks that every ₹ amount in it appears in the audit and that the amount owed is mentioned. If either check fails, or the model is down, the worker gets a fixed template built from the same findings.
@@ -68,6 +68,13 @@ End to end: `uv run python scripts/check_pay.py path/to/screen.png` reads the sc
 `src/paycheck/memory.py` keeps per-worker state in SQLite (`data/paycheck.db`, gitignored): language, the read waiting for confirmation, every confirmed audit, and a queue of findings for the agent that acts on them (violations → Advocate, rule changes → Collective). The same payout sent twice is stored once, so nothing is claimed twice.
 
 Try it: `uv run python scripts/chat.py --fresh`, then `/truth swiggy_weekly_missing_bonus` (or `/image path.png` for a live read), `yes`, `history`, `hindi`.
+
+## The Rights Researcher
+`src/paycheck/researcher.py` answers four questions from the web: a platform's rate card, its incentive terms, a state's gig-worker law, and where a worker can complain. It searches with DuckDuckGo and reads the top pages with Jina Reader, keeping only the paragraphs about the topic. Neither needs an API key or an account. If `TAVILY_API_KEY` is set, Tavily is used instead.
+
+The Nemotron text model turns those pages into short facts. Each fact must name one search result and copy a quote from it word for word, and every number in the fact must be in that quote. Code checks all three ("forty five days" counts as 45), and a fact that fails is dropped and listed, not shown. Rates found on the web come back as **unverified candidates**. They never reach `data/rate_cards.json` on their own, because a wrong rate would make the Auditor accuse a platform of underpaying. Checked results are cached for 7 days in `data/paycheck.db`.
+
+Try it: `uv run python scripts/research.py law --state karnataka`, or `--demo` for everything the Bengaluru demo uses. Add `--refresh` to skip the cache.
 
 ## Principles
 - The LLM never does pay math. All arithmetic lives in the deterministic Auditor.

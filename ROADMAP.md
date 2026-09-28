@@ -30,7 +30,8 @@ Rule: one day per session. Finish the day, tick it, stop. Continue only when tol
 ## Week 2 — Agents that act
 - [x] **Day 6** — **Orchestrator**: routes messages to agents, per-worker memory (SQLite).
   - ✅ `orchestrator.py` (keyword routing: screenshot / yes / no / history / language / help) + `memory.py` (SQLite: language, pending read, audits, advocate/collective queue, duplicate payouts counted once). `scripts/chat.py` terminal chat. 131 tests.
-- [ ] **Day 7** — **Rights Researcher** (Tavily): rate cards, incentive terms, state gig-worker laws, grievance channels. Cache results.
+- [x] **Day 7** — **Rights Researcher** (Tavily): rate cards, incentive terms, state gig-worker laws, grievance channels. Cache results.
+  - ✅ `researcher.py`: DuckDuckGo + Jina Reader (no key; Tavily used if a key is set), Nemotron turns pages into facts, and code checks each fact's URL, word-for-word quote and numbers. Rates are unverified candidates, never auto-added to `rate_cards.json`. 7-day SQLite cache. `scripts/research.py --demo`. 179 tests.
 - [ ] **Day 8** — **Advocate**: appeal drafts, human-approval gate. Karnataka escalation ladder: in-app support → IDRC complaint (track 14-day response / 45-day resolution deadlines) → Welfare Board petition.
 - [ ] **Day 9** — Multilingual, voice-first: **Hindi first**, then Bengali + Kannada. Voice note → text (ASR) and text → voice reply (TTS).
 - [ ] **Day 10** — Integration + tests for full agent pipeline. Buffer for slippage.
@@ -58,7 +59,7 @@ Rule: one day per session. Finish the day, tick it, stop. Continue only when tol
 
 ## Needed from team
 - Nebius Token Factory account (needs a card; redeem `NEBIUS-DEVPOST-GLOBAL26` + Builders Program credits) — **by Day 20 at latest**. Dev currently uses NVIDIA build.nvidia.com free key.
-- Tavily API key (by Day 7)
+- ~~Tavily API key (by Day 7)~~ Not needed: Day 7 uses DuckDuckGo + Jina Reader (no key). Tavily stays optional
 - Meta developer account + WhatsApp Cloud API test number (by Day 11). Business verification is only needed later, for going live beyond test recipients
 - 2–3 real payout screenshots, blurred (by Day 2) — optional but strong
 - Talk to 3–5 real riders for quotes (any time before Day 23)
