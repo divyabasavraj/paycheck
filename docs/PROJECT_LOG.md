@@ -960,6 +960,93 @@ Both are injected. Tests pass a fake search that returns fixed sources and a fak
 
 ---
 
+## Day 8 — The Advocate (+ Day 7 rate-card follow-up) (Sep 29, 2026)
+
+### What changed (files)
+- **Day 7 follow-up, `src/paycheck/researcher.py`:**
+  - `rate_problem(field, value, quote)` runs after the quote check. It finds each place the value is written in digits and rejects a **range** ("₹20 to ₹40", "₹6–10"), an **estimate** ("up to", "ranges from", "average", "about"), or the **wrong unit** for the field (`per_km` needs "per km" or "/km" right after it, `min_per_order` must not be followed by km or minutes, and so on). One clean mention is enough.
+  - `source_kind(url)`: `official` (`*.gov.in`, `*.nic.in`, platform sites), `news` (a list of Indian newspapers), `other`. Facts and rates are sorted official → news → other. `kind` is computed from the URL in a validator, so briefs cached before today get it too.
+  - `scripts/research.py` prints `[official]`, `[news]` or `[other]` next to each link.
+- `data/escalation/karnataka.json` (new): the ladder. Each step has an address, how to file, the worker's window, the platform's deadlines, and a source URL for every number. The Board's 30-day window is marked `verified: false`.
+- `src/paycheck/advocate.py` (new):
+  - `load_ladder(state)`, `due_date()` (working-day counting), `clocks()` (every date that matters at a step).
+  - `draft(report, ladder, step, history)`: the model writes the body, `body_problem()` checks it, `template_body()` is the fallback, and `_finish()` adds the address, legal basis and request from the ladder.
+- `src/paycheck/auditor.py`: `AuditReport.issued_on` (payout end date or order date) starts the complaint clock.
+- `src/paycheck/memory.py`: an `appeals` table (draft / filed / discarded, `filed_on`), `save_draft`, `file_appeal`, `discard_draft`, `appeals`, `set_queue_status` (a finding moves from `new` to `appealed`).
+- `src/paycheck/orchestrator.py`:
+  - New intents APPEAL, SEND, STATUS and ESCALATE. After an audit that finds money owed, the reply offers "Reply APPEAL". NO now throws away a pending draft first.
+  - SEND counts only when it's the whole message.
+- `tests/test_advocate.py` (new, 38 tests). `tests/test_researcher.py`: +31 tests. Tests: 179 → 210 (fix #3) → 248.
+- README: "The Advocate" section, and a note in "The Rights Researcher" about rate checks and ranking. ROADMAP: Day 8 ticked. INDIA_MARKET: grievance deadlines corrected.
+
+### Commands used
+```bash
+uv run pytest -q tests/test_researcher.py                          # new tests fail first
+uv run python scripts/research.py rate_card --platform swiggy --refresh   # live check of fix #3
+uv run pytest -q tests/test_advocate.py
+printf '/truth swiggy_weekly_missing_bonus\nyes\nappeal\nsend\nescalate\nsend\nstatus\n' | uv run python scripts/chat.py --fresh
+uv run pytest -q                                                   # 248 passed
+```
+
+### Results
+**Rate checks, live (same web pages as Day 7):** every Day 7 misread is now rejected. Blinkit ₹25 is rejected as "a typical range". Swiggy `long_distance_pay=60` and `per_km=5` are ranges. Instamart ₹15 ("ranges from") is rejected. Three Swiggy candidates survive, each a single stated rule: ₹1 per minute of waiting after 8 minutes, and a minimum of ₹40 per order. All are still `[other]`, from blogs, and unverified.
+
+**Advocate, live (Nemotron via NVIDIA build):** the model's complaint body passed the checks on both steps (₹600 only, no invented numbers, no law). The IDRC complaint got Section 22 and the kla.kar.nic.in link from the ladder. The mock payout ends on Sun 20 Sep, so on Sep 29 the 7-day IDRC window had already closed. The bot said so and told the worker to "file anyway and ask them to accept it late".
+
+### Concepts and decisions explained
+
+**1. Checking meaning, not just presence (fix #3)**
+Day 7's grounding proved a number was on the page. It couldn't tell "₹6 per km" from "a ₹6 bonus". The fix doesn't try to understand the sentence. It looks at the few characters around the number. Is there a second number joined by "to" or a dash? Is there "up to" or "average" just before it? Is the right unit just after it (stopping at the next digit, so "₹30 per order and ₹5 per km" doesn't give the ₹30 a per-km unit)? These rules are cheap and predictable, and each one comes from a real misread. When in doubt it rejects, because a rejected candidate costs nothing and a wrong rate card costs the worker an appeal.
+
+**2. Ranking sources**
+For law, a `.nic.in` PDF of the bill beats a law-firm blog, which beats an SEO job site. The ranking is a domain list, not a model judgement, so it's explainable and testable. For rates it mostly shows that everything is `[other]`, which is itself useful: it tells the human reviewer to be suspicious.
+
+**3. The deadline research changed the design**
+The roadmap said "14-day response / 45-day resolution". Checking the notified Rules found a third deadline that matters more: the **worker** must complain to the IDRC within **7 working days**. A worker who spends a week on in-app support loses the right to go to the IDRC. So the Advocate shows the IDRC window from the very first (in-app) draft, and reminds the worker to move on after 2 days. Three sources gave three sets of numbers (Act, draft Rules, notified Rules), so every number sits in a JSON file with its source URL. The one number with only a secondary source (Board, 30 days) is shown as "about".
+
+**4. Counting working days in the worker's favour**
+We don't have Karnataka's holiday calendar. Rather than pretend, the count leans the safe way on each side. The **worker's** own windows count Saturdays as working days, so the date shown is never later than the real one. The **platform's** deadlines skip Saturdays, so PayCheck never calls a reply late before it is. The mistake on each side costs a day of margin, never a lost complaint or a false accusation.
+
+**5. The model writes prose; code states the law**
+A complaint that cites the wrong section or deadline hurts the worker. So the model's job is narrow: say what's wrong, with the audit's numbers. `body_problem()` rejects any ₹ amount not in the audit, a missing total, and any "Section 12", "Act, 2025" or link. The legal basis, address and "Action Taken Report within 14 working days" line come from the hand-checked ladder, and only the clauses that fit the finding are included (the deductions clause appears only for an unexplained deduction). This is the Explainer's pattern: the model rephrases, code owns the facts.
+
+**6. Two different words for two different consents**
+YES confirms a screenshot read, and SEND approves a complaint. If both used YES, a worker answering one question could approve the other. SEND also has to be the whole message, so "send history" is a history request. PayCheck can't submit anything itself (platforms have no complaint API), so SEND means "I'm filing this now". That's the moment the clocks start.
+
+### Bugs / surprises and how they were fixed
+- **The deadlines in our own notes were incomplete** (the 7-day filing window was missing). Found by re-checking before coding, not after. Corrected in INDIA_MARKET and the README.
+- **The IDRC complaint cited the deductions clause for an unpaid bonus.** Seen in the live run. Legal-basis lines now carry `kinds`, and only matching ones are added. A test covers it.
+- **Cached briefs had no `kind`.** A default of "other" would have mislabelled the government PDF. `kind` is now always derived from the URL in a validator.
+- **My test expected "₹600.00"**, but `rupees()` was fixed earlier to print "₹600". The tests were wrong, not the code.
+
+### Interview questions
+<details><summary>Q: Your quote check passed a wrong rate. How did you fix it without another LLM call?</summary>
+The misreads had patterns: ranges, hedges like "up to", and units that didn't match the field. So I added rules that look at the text right around the number: a second number joined by "to" or a dash means a range, a hedge word just before means an estimate, and the unit right after has to fit the field. It's deterministic and testable, and each rule comes from a real failure. A second model checking the first would cost time and could make the same mistake. When the rules can't tell, they reject, because a person reviews the candidates anyway.
+</details>
+
+<details><summary>Q: How do you handle legal deadlines when the sources disagree?</summary>
+I treat them as data with provenance, not constants in code. Each deadline in the JSON ladder has a source URL, and anything with only a secondary source is marked unverified and shown to the worker as "about". I followed the most recent authority (the notified Rules over the draft) and wrote down the disagreement. Then I made the counting lean safe: the worker's windows come out early and the platform's deadlines come out late, so an error costs a day of margin and never a missed complaint.
+</details>
+
+<details><summary>Q: What stops the LLM from writing something harmful in an appeal?</summary>
+It only writes the body, and code checks it before the worker sees it. Every rupee amount must appear in the audit, the total owed must be there, and it may not cite laws or links. If any check fails, a fixed template built from the same findings is used. The legal parts are added by code from a hand-checked file. And nothing goes anywhere until the worker reads it and replies SEND.
+</details>
+
+<details><summary>Q: Why is the human-approval word different from the confirmation word?</summary>
+They're different consents with different stakes. YES says "you read my screenshot correctly", and SEND says "file this complaint in my name". With one word, a stale "yes" could approve a complaint the worker never read. SEND also only counts as the whole message, so it can't be triggered by accident inside a longer sentence.
+</details>
+
+### Open items carried forward
+- [ ] Mock payouts are dated mid-September, so the IDRC window reads as closed. Re-date the demo screens (Day 23) so the story shows an open window.
+- [ ] The worker's state is hard-coded to Karnataka. Ask it at onboarding (Day 11 WhatsApp).
+- [ ] Complaint text is English (it goes to the platform). The chat lines around it are English too; translate those on Day 9.
+- [ ] Welfare Board 30-day window: one secondary source. Find the notified Rules' text before the demo.
+- [ ] Researcher facts aren't used in appeals yet. The legal basis comes from the hand-checked ladder, which is safer. Consider adding `[official]` facts that match the finding.
+- [ ] No Karnataka holiday calendar. Deadlines lean safe but can be a day off.
+- [ ] Carried: rate-card fix #1 (in-app rate-card screen as evidence, Day 10), Blinkit worker grievance channel, Nebius before Day 20.
+
+---
+
 <!-- Template for the next days:
 
 ## Day N — <title> (<date>)

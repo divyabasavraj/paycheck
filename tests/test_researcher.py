@@ -13,6 +13,8 @@ from paycheck.researcher import (
     build_query,
     grounding_problem,
     numbers_in,
+    rate_problem,
+    source_kind,
     tavily_search,
     web_search,
     with_pages,
@@ -210,6 +212,72 @@ def test_rate_for_a_field_the_auditor_does_not_know_is_rejected(cache):
 def test_rates_only_come_from_rate_card_research(cache):
     brief = researcher(cache, FakeClient(reply([IDRC_FACT], [BLINKIT_RATE]))).research("law", state="karnataka")
     assert brief.rates == []
+
+
+# Real misreads from the Day 7 live run: every number is in the quote, but the meaning is wrong.
+@pytest.mark.parametrize("field, value, quote, why", [
+    ("min_per_order", "25", "₹25–₹50 per order", "range"),
+    ("min_per_order", "20", "pays ₹20 to ₹40 for each order", "range"),
+    ("per_km", "6", "plus ₹6-10 per km beyond 3 km", "range"),
+    ("min_per_order", "15", "payout ranges from Rs 15 per order", "estimate"),
+    ("per_km", "10", "earn up to ₹10 per km", "estimate"),
+    ("min_per_order", "30", "an average of ₹30 per order", "estimate"),
+    ("long_distance_pay", "6", "an extra ₹6 per km after 4 km", "per km"),
+    ("per_km", "15", "cut the minimum payout per order to Rs 15", "per km"),
+    ("wait_pay_per_minute", "2", "₹2 for waiting at the restaurant", "per minute"),
+    ("free_wait_minutes", "10", "a flat ₹10 for waiting", "minutes"),
+    ("long_distance_km", "5", "₹5 per km for long trips", "km"),
+    ("min_per_order", "15", "a minimum of fifteen rupees per order", "digits"),
+])
+def test_rate_quote_that_is_not_a_rule_is_rejected(field, value, quote, why):
+    problem = rate_problem(field, Decimal(value), quote)
+    assert problem and why in problem
+
+
+@pytest.mark.parametrize("field, value, quote", [
+    ("min_per_order", "15", "cut the minimum payout per order to Rs 15 from Rs 25"),
+    ("min_per_order", "30", "₹30 per order and ₹5 per km"),
+    ("per_km", "5", "₹30 per order and ₹5 per km"),
+    ("per_km", "6", "Rs. 6/km beyond the first 3 km"),
+    ("long_distance_km", "3", "Rs. 6/km beyond the first 3 km"),
+    ("wait_pay_per_minute", "1.5", "₹1.5 per minute of waiting"),
+    ("free_wait_minutes", "10", "the first 10 minutes of waiting are free"),
+    ("long_distance_pay", "40", "a ₹40 long-distance bonus on trips over 8 km"),
+])
+def test_rate_quote_that_states_a_rule_passes(field, value, quote):
+    assert rate_problem(field, Decimal(value), quote) is None
+
+
+@pytest.mark.parametrize("url, kind", [
+    ("https://labour.karnataka.gov.in/act.pdf", "official"),
+    ("https://www.indiacode.nic.in/handle/123", "official"),
+    ("https://www.swiggy.com/delivery-partner", "official"),
+    ("https://blog.zeptonow.com/pay", "official"),
+    ("https://www.deccanherald.com/india/karnataka/gig", "news"),
+    ("https://economictimes.indiatimes.com/tech/blinkit", "news"),
+    ("https://www.thehindu.com/news/cities/bangalore/x", "news"),
+    ("https://best-delivery-jobs.blogspot.com/swiggy-salary", "other"),
+    ("https://fakeswiggy.com/pay", "other"),
+])
+def test_source_kind(url, kind):
+    assert source_kind(url) == kind
+
+
+def test_rates_are_ranked_official_then_news_then_other(cache):
+    blog = Source(url="https://jobs-blog.example.com/swiggy", title="b", content="Swiggy pays ₹25 per order.")
+    news = Source(url="https://www.thehindu.com/swiggy", title="n", content="Swiggy pays ₹20 per order now.")
+    own = Source(url="https://www.swiggy.com/partner", title="o", content="Earn ₹22 per order.")
+    rates = [{"field": "min_per_order", "value": v, "url": s.url, "quote": q}
+             for v, s, q in [("25", blog, "₹25 per order"), ("20", news, "₹20 per order"), ("22", own, "₹22 per order")]]
+    brief = researcher(cache, FakeClient(reply(rates=rates)), search=FakeSearch([blog, news, own])
+                       ).research("rate_card", platform="swiggy")
+    assert [(r.kind, r.value) for r in brief.rates] == [("official", 22), ("news", 20), ("other", 25)]
+
+
+def test_facts_are_ranked_by_source_too(cache):
+    blog_fact = {"claim": "Blinkit pays Rs 15.", "url": BLINKIT.url, "quote": "minimum payout per order to Rs 15"}
+    brief = researcher(cache, FakeClient(reply([blog_fact, IDRC_FACT]))).research("law", state="karnataka")
+    assert [f.kind for f in brief.facts] == ["official", "other"]
 
 
 # --- Fallbacks ----------------------------------------------------------------------------

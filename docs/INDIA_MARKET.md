@@ -73,11 +73,12 @@ Sources: [ILO tracker](https://digitallabour.ilo.org/legislation/karnataka-platf
 - **14 days' prior notice** of any contract change. A rate cut without notice gives the collective case a legal hook.
 - Platforms must explain automated decisions (allocation, pay, ratings) in language workers can understand.
 - **Two-tier grievance process:**
-  1. **Internal Dispute Resolution Committee (IDRC)** at each platform. It must respond **within 14 days** and resolve **within 45 days**, with a written Action Taken Report.
-  2. Anything unresolved goes to the **Welfare Board**, whose decision is final.
+  1. **Internal Dispute Resolution Committee (IDRC)** at each platform. The worker must complain **within 7 working days** of learning of the problem (notified Rules). The IDRC must send a written Action Taken Report **within 14 working days** and pass a final order **within 45 days** (IPGRS portal).
+  2. Anything unresolved goes to the **Welfare Board**, whose decision is final (one summary says within 30 days; unconfirmed).
+  - *Updated 2026-09-29:* the Act, the draft Rules (IDRC decides in 15 working days) and the notified Rules differ. PayCheck uses the notified Rules; see `data/escalation/karnataka.json` for the source of each number. Sources: [Argus Partners](https://www.argus-p.com/updates/updates/karnataka-platform-based-gig-workers-social-security-and-welfare-rules-2025/), [Chambers](https://chambers.com/articles/digitizing-justice-grievance-redressal-for-platform-based-gig-workers-in-karnataka), [Lexology](https://www.lexology.com/library/detail.aspx?g=fb39ae46-feda-4f35-8941-69ade5b9e555).
 - **Status:** the Welfare Board was constituted in Jan 2026, and IDRCs were ordered in May 2026. Swiggy, Zepto, Eternal (Zomato) and IAMAI challenged the Act in the High Court in June 2026. **The HC refused to stay the Act** and ordered the platforms to deposit the welfare fee ([MediaNama](https://www.medianama.com/2026/07/223-karnataka-hc-gig-workers-act-welfare-fee/)). The case continues, with a hearing on Aug 14, 2026. *Re-check before the demo.*
 
-> 💡 **The Advocate's escalation ladder in Karnataka is concrete:** in-app support → IDRC complaint (with the 14/45-day clock tracked) → Welfare Board petition. PayCheck can track the deadlines for the rider.
+> 💡 **The Advocate's escalation ladder in Karnataka is concrete:** in-app support → IDRC complaint (7-working-day window to file, then the 14-working-day / 45-day clock) → Welfare Board petition. PayCheck tracks the deadlines for the rider. The 7-day window is short, so the Advocate shows it from the first draft.
 
 ### Other states
 Rajasthan (2023, rules still not notified, so weak in practice), Jharkhand (2025), Bihar (2025) and Telangana (2026) have passed laws ([Vision IAS](https://visionias.in/current-affairs/monthly-magazine/2026-05-22/economy/gig-economy-2)). **The Rights Researcher must be state-aware.** Rights differ by the state the rider works in.

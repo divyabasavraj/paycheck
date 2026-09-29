@@ -26,9 +26,10 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlparse
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from paycheck.config import settings
 from paycheck.evidence import parse_model_json
@@ -79,6 +80,39 @@ _TENS_WORD = re.compile(rf"\b({'|'.join(_TENS)})(?:[\s-]+({'|'.join(_UNITS[1:10]
 _UNIT_WORD = re.compile(rf"\b({'|'.join(_UNITS)})\b", re.IGNORECASE)
 _MAX_SOURCE_CHARS = 4000
 
+# A rate is a rule only if the quote states one number with the right unit. Day 7's live run
+# showed what gets through a quote check alone: ranges ("₹20 to ₹40" read as "a minimum of ₹20"),
+# estimates ("ranges from Rs 15"), and wrong units (₹6 *per km* read as a long-distance bonus).
+_MONEY = r"(?:rs\.?|₹|inr)?\s*"
+_RANGE_BEFORE = re.compile(rf"\d\s*(?:-|–|—|to)\s*{_MONEY}$", re.IGNORECASE)
+_RANGE_AFTER = re.compile(rf"^\s*(?:-|–|—|to|and)\s*{_MONEY}\d", re.IGNORECASE)
+_ESTIMATE = re.compile(r"\b(?:up\s*to|upto|ranges?\s+from|range\s+of|starting\s+(?:from|at)|as\s+(?:low|high|much)\s+as|"
+                       r"around|about|approx\w*|average|avg|typical\w*|between|nearly|roughly)\b[^\d]*$", re.IGNORECASE)
+_PER_KM = r"(?:per|/|a|an|every|each)\s*(?:km|kilomet)"
+_PER_MIN = r"(?:per|/|a|an|every|each)\s*min(?:ute)?s?\b"
+_KM = r"\b(?:km|kms|kilomet)"
+_MIN = r"\bmin(?:ute)?s?\b"
+# Field → (the unit that must follow the value, units that must not, what the unit is called).
+_UNIT_RULES: dict[str, tuple[str | None, str | None, str]] = {
+    "per_km": (_PER_KM, None, "per km"),
+    "wait_pay_per_minute": (_PER_MIN, None, "per minute"),
+    "free_wait_minutes": (_MIN, _PER_MIN, "minutes"),
+    "long_distance_km": (_KM, _PER_KM, "km"),
+    "min_per_order": (None, f"{_KM}|{_MIN}", "rupees, not per km or minutes"),
+    "long_distance_pay": (None, f"{_KM}|{_MIN}", "rupees, not per km or minutes"),
+}
+
+SourceKind = Literal["official", "news", "other"]
+_KIND_ORDER = {"official": 0, "news": 1, "other": 2}
+# The platforms' own sites: what they say about their pay is the closest thing to a rate card.
+_PLATFORM_SITES = ("swiggy.com", "swiggy.in", "zomato.com", "blinkit.com", "zeptonow.com", "zepto.com",
+                   "rapido.bike", "uber.com")
+_NEWS_SITES = ("thehindu.com", "indianexpress.com", "deccanherald.com", "livemint.com", "indiatimes.com",
+               "moneycontrol.com", "business-standard.com", "hindustantimes.com", "ndtv.com", "reuters.com",
+               "thenewsminute.com", "theprint.in", "scroll.in", "inc42.com", "medianama.com",
+               "financialexpress.com", "newindianexpress.com", "thehindubusinessline.com", "bbc.com",
+               "news18.com", "deccanchronicle.com", "yourstory.com", "entrackr.com")
+
 SYSTEM_PROMPT = """You find facts for an assistant that helps Indian food and grocery delivery workers \
 check their pay and claim their rights. Topic: {topic}.
 
@@ -107,19 +141,26 @@ class Source(BaseModel):
     content: str
 
 
-class Fact(BaseModel):
-    claim: str
+class _Sourced(BaseModel):
     url: str
     quote: str
+    kind: SourceKind = "other"  # official > news > other; appeals cite the strongest first
+
+    @model_validator(mode="after")
+    def _kind_from_url(self):  # also fixes briefs cached before `kind` existed
+        self.kind = source_kind(self.url)
+        return self
 
 
-class RateCandidate(BaseModel):
+class Fact(_Sourced):
+    claim: str
+
+
+class RateCandidate(_Sourced):
     platform: Platform
     field: str
     value: Decimal
     effective_from: date | None = None
-    url: str
-    quote: str
     verified: bool = False  # set by a person, never by code
 
 
@@ -181,6 +222,44 @@ def grounding_problem(claim: str, url: str, quote: str, sources: list[Source]) -
     if missing := numbers_in(claim) - numbers_in(quote):
         return "numbers not in the quote: " + ", ".join(str(n) for n in sorted(missing))
     return None
+
+
+def source_kind(url: str) -> SourceKind:
+    """Government and platform sites are official; known newspapers are news; the rest (mostly
+    SEO job blogs, for pay rates) is other."""
+    host = (urlparse(url).hostname or "").lower()
+
+    def on(site: str) -> bool:
+        return host == site or host.endswith("." + site)
+
+    if host.endswith((".gov.in", ".nic.in", ".gov")) or any(on(s) for s in _PLATFORM_SITES):
+        return "official"
+    return "news" if any(on(s) for s in _NEWS_SITES) else "other"
+
+
+def rate_problem(field: str, value: Decimal, quote: str) -> str | None:
+    """Why this quote doesn't state `value` as a rule for `field`, or None if it does.
+
+    Each place the value is written in digits is checked: not part of a range, not hedged
+    ("up to", "average"), and followed by the field's unit. One clean mention is enough.
+    """
+    mentions = [m for m in _NUMBER.finditer(quote) if Decimal(m[0].replace(",", "")) == value]
+    if not mentions:
+        return "the value isn't written in digits in the quote, so its unit can't be checked"
+    need, avoid, unit = _UNIT_RULES[field]
+    problems = []
+    for m in mentions:
+        before, after = quote[max(0, m.start() - 30) : m.start()], quote[m.end() : m.end() + 30]
+        after = re.split(r"\d", after)[0]  # the unit belongs to this number, not the next one
+        if _RANGE_BEFORE.search(before) or _RANGE_AFTER.search(quote[m.end() :]):
+            problems.append("a typical range, not a rule")
+        elif _ESTIMATE.search(before):
+            problems.append("an estimate, not a rule")
+        elif (need and not re.search(need, after, re.IGNORECASE)) or (avoid and re.search(avoid, after, re.IGNORECASE)):
+            problems.append(f"the unit doesn't match {field} ({unit})")
+        else:
+            return None
+    return problems[0]
 
 
 def best_passages(text: str, query: str, limit: int = _MAX_SOURCE_CHARS) -> str:
@@ -346,6 +425,8 @@ class Researcher:
         if brief.topic == "rate_card":
             for item in reply.get("rates") or []:
                 self._rate(brief, params["platform"], item)
+        brief.facts.sort(key=lambda f: _KIND_ORDER[f.kind])  # stable: keeps the model's order within a kind
+        brief.rates.sort(key=lambda r: _KIND_ORDER[r.kind])
 
     def _rate(self, brief: Brief, platform: str, item: dict) -> None:
         field, url, quote = (str(item.get(k, "")) for k in ("field", "url", "quote"))
@@ -359,7 +440,7 @@ class Researcher:
         except (InvalidOperation, ValueError) as e:
             brief.rejected.append(f"{label}: unreadable value or date ({e})")
             return
-        if problem := grounding_problem(str(value), url, quote, brief.sources):
+        if problem := grounding_problem(str(value), url, quote, brief.sources) or rate_problem(field, value, quote):
             brief.rejected.append(f"{label}: {problem}")
             return
         brief.rates.append(RateCandidate(platform=platform, field=field, value=value,

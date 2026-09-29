@@ -33,11 +33,11 @@ def show(brief: Brief) -> None:
     if brief.problem:
         print(f"  ! {brief.problem}")
     for fact in brief.facts:
-        print(f"  • {fact.claim}\n      \"{fact.quote}\"\n      {fact.url}")
+        print(f"  • {fact.claim}\n      \"{fact.quote}\"\n      [{fact.kind}] {fact.url}")
     for rate in brief.rates:
         value = rupees(rate.value) if "km" not in rate.field and "minutes" not in rate.field else rate.value
         since = f" from {rate.effective_from}" if rate.effective_from else ""
-        print(f"  ₹ candidate (unverified): {rate.field} = {value}{since}\n      \"{rate.quote}\"\n      {rate.url}")
+        print(f"  ₹ candidate (unverified): {rate.field} = {value}{since}\n      \"{rate.quote}\"\n      [{rate.kind}] {rate.url}")
     if brief.source == "sources" or not brief.facts:  # still worth a look
         for s in brief.sources:
             print(f"  - {s.title}\n      {s.url}")

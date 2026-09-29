@@ -11,7 +11,7 @@ Built for the Nebius x NVIDIA Global AI Hackathon (Best Apps and Agents). It run
 | Evidence | Screenshot or voice → structured payout data (Nemotron VL) |
 | Auditor | Deterministic pay math, expected vs actual (no LLM arithmetic) |
 | Rights Researcher | Rate cards, incentive terms, gig-worker laws, grievance channels (web search, every fact quoted) |
-| Advocate | Appeal drafts and escalation. A human approves every send |
+| Advocate | Complaint drafts up the Karnataka ladder (in-app → IDRC → Welfare Board) with deadlines tracked. The worker approves every one |
 | Coach | Earnings per hour after fuel, by slot and zone |
 | Collective Insights | Anonymized patterns across workers |
 
@@ -74,7 +74,22 @@ Try it: `uv run python scripts/chat.py --fresh`, then `/truth swiggy_weekly_miss
 
 The Nemotron text model turns those pages into short facts. Each fact must name one search result and copy a quote from it word for word, and every number in the fact must be in that quote. Code checks all three ("forty five days" counts as 45), and a fact that fails is dropped and listed, not shown. Rates found on the web come back as **unverified candidates**. They never reach `data/rate_cards.json` on their own, because a wrong rate would make the Auditor accuse a platform of underpaying. Checked results are cached for 7 days in `data/paycheck.db`.
 
+A quote check proves a number is on the page, not what it means, so rate candidates get a second check in code: a range ("₹20 to ₹40"), an estimate ("up to", "average") or the wrong unit (₹6 *per km* offered as a long-distance bonus) is rejected. Facts and rates are ranked by source: official (`gov.in`, `nic.in`, the platform's own site), then news, then everything else.
+
 Try it: `uv run python scripts/research.py law --state karnataka`, or `--demo` for everything the Bengaluru demo uses. Add `--refresh` to skip the cache.
+
+## The Advocate
+`src/paycheck/advocate.py` turns an audit's rule violations into a complaint and tracks what happens next. The escalation ladder is data (`data/escalation/karnataka.json`), with a source for every deadline:
+
+| Step | Worker's window | Platform's deadlines |
+|---|---|---|
+| In-app support | none (PayCheck suggests moving on after 2 days) | none |
+| Internal Dispute Resolution Committee | **7 working days** from the payout | Action Taken Report in 14 working days, final order in 45 days |
+| Welfare Board | about 30 days after the IDRC complaint (one source only, shown as "about") | decision is final |
+
+The model writes only the body of the complaint. Like the Explainer, every ₹ amount must come from the audit and the amount owed must be there, and it may not cite laws or links. The address, the legal basis (only the clauses that fit the problem) and the "send me an Action Taken Report" request are added by code from the ladder. Nothing is sent by PayCheck: the worker reads the draft and replies **SEND** (a different word from the YES that confirms a screenshot), which starts the deadline clocks.
+
+Try it: in `scripts/chat.py --fresh`, `/truth swiggy_weekly_missing_bonus`, `yes`, `appeal`, `send`, `status`, `escalate`.
 
 ## Principles
 - The LLM never does pay math. All arithmetic lives in the deterministic Auditor.

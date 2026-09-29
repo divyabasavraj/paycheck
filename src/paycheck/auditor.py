@@ -77,6 +77,7 @@ class Finding(BaseModel):
 class AuditReport(BaseModel):
     platform: Platform
     subject: str  # "payout 14 Sep – 20 Sep 2026" or "order SWG-88214"
+    issued_on: date | None = None  # when the platform told the worker (payout end / order day): starts complaint clocks
     findings: list[Finding] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)  # context that isn't a finding
 
@@ -108,7 +109,8 @@ def audit(result: EvidenceResult, cards: list[RateCard] | None = None) -> AuditR
 
 
 def audit_statement(s: PayoutStatement, cards: list[RateCard]) -> AuditReport:
-    report = AuditReport(platform=s.platform, subject=f"payout {_day(s.period_start)} – {_day(s.period_end, year=True)}")
+    report = AuditReport(platform=s.platform, subject=f"payout {_day(s.period_start)} – {_day(s.period_end, year=True)}",
+                         issued_on=s.period_end)
     violation = _adder(report, FindingCategory.RULE_VIOLATION)
 
     gap = s.computed_net - s.reported_net
@@ -154,7 +156,7 @@ def audit_statement(s: PayoutStatement, cards: list[RateCard]) -> AuditReport:
 
 
 def audit_order(o: Order, cards: list[RateCard]) -> AuditReport:
-    report = AuditReport(platform=o.platform, subject=f"order {o.order_id}")
+    report = AuditReport(platform=o.platform, subject=f"order {o.order_id}", issued_on=o.completed_at.date())
     violation = _adder(report, FindingCategory.RULE_VIOLATION)
     card, previous = _cards_for(cards, o.platform, o.completed_at.date())
     if card is None:

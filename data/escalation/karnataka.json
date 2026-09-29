@@ -1,0 +1,64 @@
+{
+  "_note": "Hand-checked on 2026-09-29. The Act, the draft Rules and the notified Rules give different numbers; these follow the notified Rules and the IPGRS portal. Re-check before the demo. 'verified: false' = only one secondary source, shown to the worker as approximate.",
+  "state": "karnataka",
+  "checked_on": "2026-09-29",
+  "law": "Karnataka Platform Based Gig Workers (Social Security and Welfare) Act, 2025",
+  "legal_basis": [
+    {
+      "text": "Section 22 of the Karnataka Platform Based Gig Workers (Social Security and Welfare) Act, 2025 lets a platform based gig worker file a grievance about payouts and deductions before the platform's Internal Dispute Resolution Committee.",
+      "url": "https://kla.kar.nic.in/council/house/bills/156/31E.pdf"
+    },
+    {
+      "text": "Under the same Act, a platform must tell the worker the reason for any deduction in the invoice for the work.",
+      "kinds": ["unexplained_deduction"],
+      "url": "https://kla.kar.nic.in/council/house/bills/156/31E.pdf"
+    }
+  ],
+  "steps": [
+    {
+      "id": "in_app",
+      "name": "In-app support",
+      "to": "{platform} partner support",
+      "how": "Open Help in the {platform} partner app, start a chat about this payment and paste the message. Keep a screenshot of the ticket number.",
+      "follow_up_days": 2,
+      "note": "There is no legal deadline for in-app support. If it isn't fixed in 2 days, go to the IDRC before its window closes."
+    },
+    {
+      "id": "idrc",
+      "name": "Internal Dispute Resolution Committee (IDRC)",
+      "to": "The Internal Dispute Resolution Committee, {platform}",
+      "how": "File it in the grievance section of the {platform} partner app (or in person). Ask for a written Action Taken Report and keep the complaint number.",
+      "file_within": {
+        "label": "Last day to complain to the IDRC",
+        "days": 7, "working": true, "from": "issued",
+        "source": "https://www.argus-p.com/updates/updates/karnataka-platform-based-gig-workers-social-security-and-welfare-rules-2025/"
+      },
+      "deadlines": [
+        {
+          "label": "Action Taken Report due",
+          "days": 14, "working": true, "from": "filed",
+          "source": "https://chambers.com/articles/digitizing-justice-grievance-redressal-for-platform-based-gig-workers-in-karnataka"
+        },
+        {
+          "label": "Final order due",
+          "days": 45, "working": false, "from": "filed",
+          "source": "https://chambers.com/articles/digitizing-justice-grievance-redressal-for-platform-based-gig-workers-in-karnataka"
+        }
+      ],
+      "request": "Please send me a written Action Taken Report within 14 working days, as the Karnataka rules require."
+    },
+    {
+      "id": "board",
+      "name": "Karnataka Platform Based Gig Workers Welfare Board",
+      "to": "The Karnataka Platform Based Gig Workers Welfare Board",
+      "how": "Send it to the Welfare Board through the state's gig worker grievance portal, with the IDRC complaint number and any reply you got.",
+      "file_within": {
+        "label": "Last day to take it to the Welfare Board",
+        "days": 30, "working": false, "from": "previous",
+        "verified": false,
+        "source": "https://www.lexology.com/library/detail.aspx?g=fb39ae46-feda-4f35-8941-69ade5b9e555"
+      },
+      "note": "Go here if the IDRC sends no Action Taken Report in time, or you disagree with it. The Board's decision is final."
+    }
+  ]
+}
