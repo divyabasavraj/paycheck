@@ -3,7 +3,8 @@
 It is the only part that talks to the worker, and the only part that remembers the
 conversation (through Memory). The agents stay stateless: Evidence reads a screenshot,
 the Auditor checks it, the Explainer words it. The chat channel (WhatsApp, Day 11) only
-has to turn its webhook into a `Message` and send back `Reply.text`.
+has to turn its webhook into a `Message`, send back `Reply.text`, and, when the worker spoke,
+`voice.speak(Reply.speech, Reply.language)` as a voice note.
 
 Routing is plain code, not an LLM. The worker's choices are few (send a screenshot, say
 yes or no, ask for history, change language, ask for an appeal and approve it), so keywords
@@ -11,6 +12,11 @@ are enough, cost nothing, and behave the same every time. The two steps that mus
 skipped, the worker's YES before an audit and their SEND before an appeal counts as filed,
 can't be talked around by a model misreading intent. They are different words on purpose:
 a YES meant for a screenshot must never approve a complaint.
+
+Languages (Day 9): replies come in the worker's language (i18n.py has the fixed lines by hand),
+and the keywords work in Hindi, Bengali and Kannada, in their own scripts and in Latin letters.
+A worker who writes or speaks in another script is switched to that language and told how to
+switch back. Voice notes are transcribed first and then routed like typed text.
 """
 
 from collections.abc import Callable
@@ -26,29 +32,39 @@ from paycheck.auditor import AuditReport, FindingCategory, audit
 from paycheck.evidence import EvidenceResult, ScreenType, confirmation_text, extract, rupees
 from paycheck import explainer
 from paycheck.explainer import Explanation
+from paycheck.i18n import HELP, day, display_name, for_speech, script_language, tr
 from paycheck.memory import Memory, SavedAppeal, SavedAudit
+from paycheck.voice import Transcript, transcribe
 
-Intent = Literal["confirm", "reject", "send", "status", "escalate", "appeal", "history", "language", "help"]
+Intent = Literal["confirm", "reject", "unclear", "send", "status", "escalate", "appeal", "history", "language", "help"]
 
-CONFIRM = {"yes", "y", "ok", "okay", "correct", "right", "haan", "han", "ha", "haa", "ji", "sahi", "हाँ", "हां", "हा", "जी", "सही"}
-REJECT = {"no", "n", "nope", "wrong", "incorrect", "nahi", "nahin", "galat", "नहीं", "नही", "ना", "गलत"}
-SEND = {"send", "bhejo", "bhej", "भेजो", "भेज"}
-STATUS = {"status", "deadline", "deadlines", "appeals", "complaints"}
-ESCALATE = {"escalate", "next", "aage", "आगे"}
-APPEAL = {"appeal", "complain", "complaint", "shikayat", "शिकायत"}
-HISTORY = {"history", "audits", "owed", "total", "past", "summary", "hisaab", "हिसाब"}
+# Keywords in English, Hindi, Bengali and Kannada: native script, Latin letters, and the English
+# word as Whisper writes it when said aloud in that language ("YES" → "येस").
+CONFIRM = {"yes", "y", "ok", "okay", "correct", "right", "haan", "han", "ha", "haa", "ji", "sahi",
+           "हाँ", "हां", "हा", "जी", "सही", "येस", "ओके", "ठीक",
+           "হ্যাঁ", "হাঁ", "হ্যা", "ঠিক", "ইয়েস", "ওকে", "hya", "thik",
+           "ಹೌದು", "ಹೂಂ", "ಸರಿ", "ಯೆಸ್", "ಓಕೆ", "houdu", "howdu", "sari"}
+REJECT = {"no", "n", "nope", "wrong", "incorrect", "nahi", "nahin", "galat", "नहीं", "नही", "ना", "गलत", "ग़लत", "नो",
+          "না", "ভুল", "নো", "na", "bhul", "ಇಲ್ಲ", "ಬೇಡ", "ತಪ್ಪು", "ನೋ", "illa", "beda", "tappu"}
+# A YES word next to one of these ("सही नहीं है", "ঠিক নয়", "ಸರಿ ಇಲ್ಲ") is not a yes.
+NEGATION = REJECT | {"not", "नहीं", "मत", "নয়", "নেই", "নয়", "ಅಲ್ಲ", "ಇಲ್ಲ"}
+SEND = {"send", "bhejo", "bhej", "भेजो", "भेज", "सेंड", "পাঠাও", "পাঠান", "সেন্ড", "pathao",
+        "ಕಳುಹಿಸಿ", "ಕಳಿಸಿ", "ಸೆಂಡ್", "kalisi"}
+STATUS = {"status", "deadline", "deadlines", "appeals", "complaints", "स्टेटस", "স্ট্যাটাস", "ಸ್ಟೇಟಸ್"}
+ESCALATE = {"escalate", "next", "aage", "आगे", "এগোও", "এগিয়ে", "ಮುಂದೆ", "munde"}
+APPEAL = {"appeal", "complain", "complaint", "shikayat", "शिकायत", "अपील", "অভিযোগ", "অ্যাপিল", "abhijog",
+          "ದೂರು", "ಅಪೀಲ್", "dooru", "duru"}
+HISTORY = {"history", "audits", "owed", "total", "past", "summary", "hisaab", "hisab", "हिसाब", "हिस्ट्री",
+           "হিসাব", "হিশাব", "হিস্ট্রি", "ಲೆಕ್ಕ", "ಹಿಸ್ಟರಿ", "lekka"}
 LANGUAGES = {
     "english": "English", "hindi": "Hindi", "हिंदी": "Hindi", "हिन्दी": "Hindi",
     "kannada": "Kannada", "ಕನ್ನಡ": "Kannada", "bengali": "Bengali", "bangla": "Bengali", "বাংলা": "Bengali",
+    # said aloud while Whisper is set to another language: "Kannada" heard in Hindi, and so on
+    "इंग्लिश": "English", "अंग्रेज़ी": "English", "अंग्रेजी": "English", "কন্নড়": "Kannada", "कन्नड़": "Kannada",
+    "कन्नड": "Kannada", "बंगाली": "Bengali", "बांग्ला": "Bengali", "ইংলিশ": "English", "ইংরেজি": "English",
+    "হিন্দি": "Hindi", "ಹಿಂದಿ": "Hindi", "ಇಂಗ್ಲಿಷ್": "English", "ಬೆಂಗಾಲಿ": "Bengali", "ಬಂಗಾಳಿ": "Bengali",
     "tamil": "Tamil", "தமிழ்": "Tamil", "telugu": "Telugu", "తెలుగు": "Telugu", "marathi": "Marathi", "मराठी": "Marathi",
 }
-
-HELP = ("Hi, I'm PayCheck. I check whether a delivery app paid you what its own rules say.\n\n"
-        "• Send a screenshot of a payout or an order, and I'll check it.\n"
-        "• Send HISTORY to see what I've checked and what you're owed.\n"
-        "• Send APPEAL and I'll write the complaint for money you're owed.\n"
-        "• Send STATUS to see your complaints and their deadlines.\n"
-        "• Send a language name (Hindi, Kannada, Bengali...) to get reports in it.")
 
 
 class Message(BaseModel):
@@ -56,20 +72,31 @@ class Message(BaseModel):
     text: str | None = None
     image: bytes | None = None
     mime: str = "image/png"
+    audio: bytes | None = None  # a voice note
+    audio_mime: str = "audio/ogg"  # WhatsApp voice notes are Ogg/Opus
 
 
 class Reply(BaseModel):
     text: str
     agent: Literal["evidence", "auditor", "advocate", "memory", "orchestrator"]  # who produced it, for logs and the demo
+    language: str = "English"
+    speech: str | None = None  # set when the worker spoke: what to say back as a voice note
+    heard: str | None = None  # the voice note as transcribed
+
+
+def _words(text: str) -> list[str]:
+    words = [w.strip("!.?,।:;\"'“”") for w in text.lower().split()]
+    return [w for w in words if w]
 
 
 def detect_intent(text: str) -> Intent:
-    words = [w.strip("!.?,।:;\"'") for w in text.lower().split()]
-    words = [w for w in words if w]
+    words = _words(text)
     if not words:
         return "help"
     if words[0] in CONFIRM:
-        return "confirm"
+        # "sahi nahi hai" starts with a yes word. Guessing either way could audit a misread or
+        # throw away a good one, so ask.
+        return "unclear" if any(w in NEGATION for w in words[1:]) else "confirm"
     if words[0] in REJECT:
         return "reject"
     if words == [words[0]] and words[0] in SEND:  # approval must be the whole message, not "send history"
@@ -93,6 +120,7 @@ class Orchestrator:
         draft: Callable[[AuditReport, Ladder, str, str], Appeal] | None = None,
         state: str = "karnataka",  # per-worker state comes with onboarding; Bengaluru is the demo
         today: Callable[[], date] = date.today,
+        hear: Callable[[bytes, str, str], Transcript] | None = None,
     ):
         self.memory = memory
         self.read_screen = read_screen or (lambda image, mime: extract(image, mime=mime, reads=2))
@@ -100,46 +128,99 @@ class Orchestrator:
         self.draft = draft or (lambda report, ladder, step, history: advocate.draft(report, ladder, step, history))
         self.ladder = load_ladder(state)
         self.today = today
+        self.hear = hear or (lambda audio, mime, language: transcribe(audio, mime, language))
 
     def handle(self, message: Message) -> Reply:
+        worker = message.worker_id
+        heard = notice = None
+        if message.audio:
+            try:
+                heard = self.hear(message.audio, message.audio_mime, self.memory.language(worker)).text
+            except Exception:  # ASR down or no key: text still works
+                heard = ""
+            if not heard:
+                reply = Reply(agent="orchestrator", text=self._t(worker, "Sorry, I couldn't hear that voice note. "
+                                                                         "Please try again, or type your message."))
+                return self._finish(worker, reply, "", None)
+            message = message.model_copy(update={"text": heard, "audio": None})
+
         if message.image:
-            return self._screenshot(message)
-        intent = detect_intent(message.text or "")
-        return getattr(self, f"_{intent}")(message)
+            reply = self._screenshot(message)
+        else:
+            intent = detect_intent(message.text or "")
+            if intent != "language":  # a language request is its own, clearer switch
+                notice = self._follow_script(worker, message.text or "")
+            reply = getattr(self, f"_{intent}")(message)
+        return self._finish(worker, reply, heard, notice)
+
+    def _finish(self, worker: str, reply: Reply, heard: str | None, notice: str | None) -> Reply:
+        """Add what was heard and any language switch, and the spoken version for a voice note."""
+        language = self.memory.language(worker)
+        body = [notice] if notice else []
+        speech = reply.speech or reply.text
+        text = "\n\n".join([*body, reply.text])
+        if heard is not None:
+            shown = [tr(language, "🎤 I heard: “{text}”", text=heard)] if heard else []
+            text = "\n\n".join([*shown, text])
+        return reply.model_copy(update={
+            "text": text, "language": language, "heard": heard or None,
+            "speech": for_speech("\n".join([*body, speech]), language) if heard is not None else None})
+
+    def _follow_script(self, worker: str, text: str) -> str | None:
+        """Writing (or speaking) in another script switches the reply language."""
+        written = script_language(text)
+        current = self.memory.language(worker)
+        if written is None or written == current or (written == "Hindi" and current == "Marathi"):
+            return None  # Latin letters say nothing; Marathi shares Hindi's script
+        self.memory.set_language(worker, written)
+        return tr(written, "I'll reply in {language} from now on. Send ENGLISH to switch back.",
+                  language=display_name(written))
+
+    def _t(self, worker: str, english: str, /, **values) -> str:
+        return tr(self.memory.language(worker), english, **values)
 
     def _screenshot(self, message: Message) -> Reply:
+        worker = message.worker_id
         try:
             result = self.read_screen(message.image, message.mime)
         except Exception:  # model down, bad JSON, ...: the worker just needs to know to retry
-            return Reply(agent="evidence", text="Sorry, I couldn't read that screenshot just now. "
-                                                "Please try again in a minute.")
+            return Reply(agent="evidence", text=self._t(worker, "Sorry, I couldn't read that screenshot just now. "
+                                                                "Please try again in a minute."))
         # A new screenshot replaces any read still waiting for a YES.
-        self.memory.set_pending(message.worker_id, None if result.screen_type == ScreenType.UNKNOWN else result)
-        return Reply(agent="evidence", text=confirmation_text(result))
+        self.memory.set_pending(worker, None if result.screen_type == ScreenType.UNKNOWN else result)
+        return Reply(agent="evidence", text=confirmation_text(result, self.memory.language(worker)))
 
     def _confirm(self, message: Message) -> Reply:
-        result = self.memory.pending(message.worker_id)
+        worker = message.worker_id
+        result = self.memory.pending(worker)
         if result is None:
-            return Reply(agent="orchestrator", text="There's nothing waiting to check. "
-                                                    "Send me a screenshot of a payout or an order.")
+            return Reply(agent="orchestrator", text=self._t(worker, "There's nothing waiting to check. "
+                                                                    "Send me a screenshot of a payout or an order."))
         report = audit(result)
-        saved = self.memory.save_audit(message.worker_id, report)
-        self.memory.set_pending(message.worker_id, None)
-        text = self.explain(report, self.memory.language(message.worker_id)).text
+        saved = self.memory.save_audit(worker, report)
+        self.memory.set_pending(worker, None)
+        text = self.explain(report, self.memory.language(worker)).text
         if saved is None:
-            text += ("\n\nYou already sent me this one, so I haven't counted it again. "
-                     "Send HISTORY to see everything I've checked.")
+            text += "\n\n" + self._t(worker, "You already sent me this one, so I haven't counted it again. "
+                                             "Send HISTORY to see everything I've checked.")
         elif report.total_owed:
-            text += f"\n\nReply APPEAL and I'll write the complaint to {report.platform.value.title()} for you."
+            text += "\n\n" + self._t(worker, "Reply APPEAL and I'll write the complaint to {platform} for you.",
+                                     platform=report.platform.value.title())
         return Reply(agent="auditor", text=text)
 
     def _reject(self, message: Message) -> Reply:
-        if self.memory.discard_draft(message.worker_id):
-            return Reply(agent="advocate", text="OK, I've thrown that draft away. Nothing was sent. "
-                                                "Send APPEAL if you want a new one.")
-        self.memory.set_pending(message.worker_id, None)
-        return Reply(agent="orchestrator", text="OK, I've thrown that reading away. Please send a clearer "
-                                                "screenshot of the whole screen and I'll read it again.")
+        worker = message.worker_id
+        if self.memory.discard_draft(worker):
+            return Reply(agent="advocate", text=self._t(worker, "OK, I've thrown that draft away. Nothing was sent. "
+                                                                "Send APPEAL if you want a new one."))
+        self.memory.set_pending(worker, None)
+        return Reply(agent="orchestrator", text=self._t(worker, "OK, I've thrown that reading away. Please send a "
+                                                                "clearer screenshot of the whole screen and I'll "
+                                                                "read it again."))
+
+    def _unclear(self, message: Message) -> Reply:
+        return Reply(agent="orchestrator", text=self._t(message.worker_id, "Sorry, I'm not sure if that means yes "
+                                                                           "or no. Please reply with just YES or NO."))
 
     # --- Advocate: draft → worker approves with SEND → deadlines tracked → escalate ---
 
@@ -150,7 +231,7 @@ class Orchestrator:
         if not owed:
             text = ("You have no underpayment waiting for a complaint. Send STATUS to see complaints you've filed."
                     if filed else "I haven't found money you're owed yet. Send me a payout screenshot first.")
-            return Reply(agent="advocate", text=text)
+            return Reply(agent="advocate", text=self._t(worker, text))
         return self._draft(worker, owed[-1], "in_app", "")
 
     def _escalate(self, message: Message) -> Reply:
@@ -159,51 +240,61 @@ class Orchestrator:
         for saved in reversed(latest):
             if nxt := self.ladder.next_step(saved.step):
                 audit_ = next(a for a in self.memory.audits(worker) if a.id == saved.audit_id)
-                history = f"{self.ladder.step(saved.step).name} on {_day(saved.filed_on)}"
+                # The history goes into the complaint itself, which stays English.
+                history = f"{self.ladder.step(saved.step).name} on {_day(saved.filed_on, 'English')}"
                 return self._draft(worker, audit_, nxt.id, history)
-        return Reply(agent="advocate", text="There's nothing to escalate. Send APPEAL to start a complaint."
+        return Reply(agent="advocate", text=self._t(worker, "There's nothing to escalate. Send APPEAL to start a complaint."
                      if not latest else "Your complaint is already at the last step, the Welfare Board. "
-                                        "Its decision is final.")
+                                        "Its decision is final."))
 
     def _draft(self, worker: str, audit_: SavedAudit, step_id: str, history: str) -> Reply:
         appeal = self.draft(audit_.report, self.ladder, step_id, history)
         self.memory.save_draft(worker, audit_.id, appeal)
         step = self.ladder.step(step_id)
-        lines = [f"Here's a draft complaint for {step.name}:", "", appeal.text, "",
-                 "Nothing has been sent. Read it, then reply SEND to approve it (I'll tell you where to "
-                 "file it and track the deadlines), or NO to throw it away."]
+        language = self.memory.language(worker)
+        # The complaint goes to the platform, so it stays English; everything around it is translated.
+        intro = tr(language, "Here's a draft complaint for {step}:", step=tr(language, step.name))
+        after = ["", tr(language, "Nothing has been sent. Read it, then reply SEND to approve it (I'll tell you "
+                                  "where to file it and track the deadlines), or NO to throw it away.")]
         today = self.today()
         if window := [c for c in clocks(self.ladder, step_id, audit_.report.issued_on, None,
                                         self._filed_on(worker, audit_.id), today)
                       if c.label.startswith("Last day")]:
-            lines += ["", _clock_line(window[0])]
-        return Reply(agent="advocate", text="\n".join(lines))
+            after += ["", _clock_line(window[0], language)]
+        return Reply(agent="advocate", text="\n".join([intro, "", appeal.text, *after]),
+                     speech="\n".join([intro, *after]))  # nobody wants an English complaint read aloud
 
     def _send(self, message: Message) -> Reply:
         worker = message.worker_id
         draft = self.memory.draft(worker)
         if draft is None:
-            return Reply(agent="advocate", text="There's no draft waiting. Send APPEAL and I'll write one.")
+            return Reply(agent="advocate", text=self._t(worker, "There's no draft waiting. Send APPEAL and I'll write one."))
         today = self.today()
         self.memory.file_appeal(draft.id, today)
         self.memory.set_queue_status(draft.audit_id, "advocate", "appealed")
         step = self.ladder.step(draft.step)
-        lines = [f"Approved. Now file it: {how_to_file(step, draft.appeal.platform)}", "", "Dates I'm tracking:"]
+        language = self.memory.language(worker)
+        lines = [tr(language, "Approved. Now file it: {how}", how=how_to_file(step, draft.appeal.platform, language)),
+                 "", tr(language, "Dates I'm tracking:")]
         lines += self._clocks(worker, draft.audit_id, draft.step, today)
-        lines += ["", "Send STATUS any time. If it isn't fixed, send ESCALATE and I'll write the next complaint."]
+        lines += ["", tr(language, "Send STATUS any time. If it isn't fixed, send ESCALATE and I'll write "
+                                   "the next complaint.")]
         return Reply(agent="advocate", text="\n".join(lines))
 
     def _status(self, message: Message) -> Reply:
         worker = message.worker_id
         latest = self._latest_by_audit(worker)
         if not latest:
-            return Reply(agent="advocate", text="You haven't filed any complaints yet. Send APPEAL to start one.")
+            return Reply(agent="advocate", text=self._t(worker, "You haven't filed any complaints yet. "
+                                                                "Send APPEAL to start one."))
         today = self.today()
+        language = self.memory.language(worker)
         lines = []
         for saved in latest:
             a = saved.appeal
-            lines += [f"{a.platform.title()} {a.subject}, {a.amount}: {self.ladder.step(saved.step).name}, "
-                      f"filed {_day(saved.filed_on)}"]
+            lines += [tr(language, "{platform} {subject}, {amount}: {step}, filed {day}", platform=a.platform.title(),
+                         subject=a.subject, amount=a.amount, step=tr(language, self.ladder.step(saved.step).name),
+                         day=_day(saved.filed_on, language))]
             lines += self._clocks(worker, saved.audit_id, saved.step, today) + [""]
         return Reply(agent="advocate", text="\n".join(lines).strip())
 
@@ -223,42 +314,53 @@ class Orchestrator:
         filed = self.memory.appeals(worker, audit_id)
         previous = filed[-2].filed_on if len(filed) > 1 else None
         audit_ = next(a for a in self.memory.audits(worker) if a.id == audit_id)
-        return [_clock_line(c) for c in clocks(self.ladder, step_id, audit_.report.issued_on,
-                                                filed[-1].filed_on, previous, today)]
+        language = self.memory.language(worker)
+        return [_clock_line(c, language) for c in clocks(self.ladder, step_id, audit_.report.issued_on,
+                                                          filed[-1].filed_on, previous, today)]
 
     def _history(self, message: Message) -> Reply:
-        audits = self.memory.audits(message.worker_id)
+        worker = message.worker_id
+        audits = self.memory.audits(worker)
         if not audits:
-            return Reply(agent="memory", text="You have no checks yet. Send me a payout screenshot to start.")
-        owed = sum((a.total_owed for a in audits), Decimal("0"))
-        lines = [f"I've checked {len(audits)} screenshot{'s' * (len(audits) > 1)} for you. In total you're owed {rupees(owed)}.", ""]
+            return Reply(agent="memory", text=self._t(worker, "You have no checks yet. "
+                                                              "Send me a payout screenshot to start."))
+        owed = rupees(sum((a.total_owed for a in audits), Decimal("0")))
+        header = ("I've checked 1 screenshot for you. In total you're owed {owed}." if len(audits) == 1
+                  else "I've checked {n} screenshots for you. In total you're owed {owed}.")
+        lines = [self._t(worker, header, n=len(audits), owed=owed), ""]
         for a in audits:
-            status = f"{rupees(a.total_owed)} owed" if a.total_owed else "nothing owed"
+            status = (self._t(worker, "{amount} owed", amount=rupees(a.total_owed)) if a.total_owed
+                      else self._t(worker, "nothing owed"))
             if lost := a.report.lost_to_rule_changes:
-                status += f" (paid {rupees(lost)} less after a rate cut)"
+                status += self._t(worker, " (paid {lost} less after a rate cut)", lost=rupees(lost))
             lines.append(f"• {a.platform.title()} {a.subject}: {status}")
         return Reply(agent="memory", text="\n".join(lines))
 
     def _language(self, message: Message) -> Reply:
-        words = [w.strip("!.?,।:;\"'") for w in (message.text or "").lower().split()]
-        language = next(LANGUAGES[w] for w in words if w in LANGUAGES)
+        language = next(LANGUAGES[w] for w in _words(message.text or "") if w in LANGUAGES)
         self.memory.set_language(message.worker_id, language)
-        return Reply(agent="memory", text=f"OK. I'll write your reports in {language} from now on.")
+        return Reply(agent="memory", text=tr(language, "OK. I'll write your reports in {language} from now on.",
+                                             language=display_name(language)))
 
     def _help(self, message: Message) -> Reply:
-        return Reply(agent="orchestrator", text=HELP)
+        return Reply(agent="orchestrator", text=self._t(message.worker_id, HELP))
 
 
 
-def _day(d: date | None) -> str:
-    return f"{d:%a} {d.day} {d:%b}" if d else "?"
+def _day(d: date | None, language: str) -> str:
+    return day(d, language, weekday=True) if d else "?"
 
 
-def _clock_line(c) -> str:
-    when = ("today" if c.days_left == 0 else f"in {c.days_left} day{'s' * (c.days_left != 1)}" if c.days_left > 0
-            else f"passed {-c.days_left} day{'s' * (c.days_left != -1)} ago")
-    about = "about " if c.approximate else ""
-    line = f"• {c.label}: {about}{_day(c.due)} ({when})"
+def _clock_line(c, language: str = "English") -> str:
+    def t(english: str, **values) -> str:
+        return tr(language, english, **values)
+
+    n = abs(c.days_left)
+    when = (t("today") if n == 0 else
+            (t("in 1 day") if n == 1 else t("in {n} days", n=n)) if c.days_left > 0 else
+            (t("passed 1 day ago") if n == 1 else t("passed {n} days ago", n=n)))
+    about = t("about ") if c.approximate else ""
+    line = f"• {t(c.label)}: {about}{_day(c.due, language)} ({when})"
     if c.days_left < 0 and c.label.startswith("Last day"):
-        line += ". File anyway and ask them to accept it late"
+        line += t(". File anyway and ask them to accept it late")
     return line

@@ -26,6 +26,7 @@ from paycheck.auditor import AuditReport, FindingCategory
 from paycheck.config import settings
 from paycheck.evidence import rupees
 from paycheck.explainer import amounts_in, unsupported_amounts
+from paycheck.i18n import tr
 from paycheck.llm import get_client
 
 LADDERS = Path(__file__).resolve().parents[2] / "data" / "escalation"
@@ -237,5 +238,5 @@ def _finish(body: str, step: Step, ladder: Ladder, to: str, report: AuditReport)
     return "\n".join(parts)
 
 
-def how_to_file(step: Step, platform: str) -> str:
-    return step.how.format(platform=platform.title())
+def how_to_file(step: Step, platform: str, language: str = "English") -> str:
+    return tr(language, step.how, platform=platform.title())

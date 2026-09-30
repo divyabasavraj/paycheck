@@ -7,22 +7,31 @@ Run: uv run python scripts/chat.py                    # memory in data/paycheck.
 Type a message, or send a screenshot with:
   /image data/mock_screens/swiggy_weekly_missing_bonus.png    (live vision read)
   /truth swiggy_weekly_missing_bonus                          (mock ground truth, no vision call)
+
+Voice (Day 9). Replies to a voice note are spoken with the Mac's voices (--mute to skip):
+  /voice path/to/note.ogg                  send a recorded voice note (live Whisper)
+  /speak हाँ, सही है                         the Mac says it in your language, and that's sent as a voice note
 """
 
 import argparse
 import json
+import subprocess
+import tempfile
 from pathlib import Path
 
 from paycheck.evidence import EvidenceResult, ScreenType
+from paycheck.i18n import script_language
 from paycheck.memory import DEFAULT_DB, Memory
 from paycheck.orchestrator import Message, Orchestrator
 from paycheck.schemas import Order, PayoutStatement
+from paycheck.voice import speak
 
 MOCKS = Path(__file__).resolve().parent.parent / "data" / "mock_screens"
 
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument("--worker", default="demo-worker")
 parser.add_argument("--fresh", action="store_true", help="don't touch data/paycheck.db")
+parser.add_argument("--mute", action="store_true", help="don't play spoken replies")
 args = parser.parse_args()
 
 truths: dict[bytes, str] = {}  # fake image bytes → mock name, for /truth
@@ -52,6 +61,17 @@ while True:
         path = Path(line.removeprefix("/image ").strip())
         mime = "image/jpeg" if path.suffix.lower() in {".jpg", ".jpeg"} else "image/png"
         message = Message(worker_id=args.worker, image=path.read_bytes(), mime=mime)
+    elif line.startswith("/voice "):
+        path = Path(line.removeprefix("/voice ").strip())
+        mime = {".wav": "audio/wav", ".m4a": "audio/mp4", ".mp3": "audio/mpeg"}.get(path.suffix.lower(), "audio/ogg")
+        message = Message(worker_id=args.worker, audio=path.read_bytes(), audio_mime=mime)
+    elif line.startswith("/speak "):
+        words = line.removeprefix("/speak ").strip()
+        audio = speak(words, script_language(words) or memory.language(args.worker))
+        if audio is None:
+            print("(no voice for that language on this machine)\n")
+            continue
+        message = Message(worker_id=args.worker, audio=audio, audio_mime="audio/mp4")
     elif line.startswith("/truth "):
         name = line.removeprefix("/truth ").strip()
         truths[key := f"truth:{name}".encode()] = name
@@ -62,3 +82,7 @@ while True:
         continue
     reply = bot.handle(message)
     print(f"\n[{reply.agent}]\n{reply.text}\n")
+    if reply.speech and not args.mute and (audio := speak(reply.speech, reply.language)):
+        with tempfile.NamedTemporaryFile(suffix=".m4a") as f:
+            f.write(audio), f.flush()
+            subprocess.run(["afplay", f.name])

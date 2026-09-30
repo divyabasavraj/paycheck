@@ -8,7 +8,7 @@ Built for the Nebius x NVIDIA Global AI Hackathon (Best Apps and Agents). It run
 | Agent | Job |
 |---|---|
 | Orchestrator | Routes messages and keeps per-worker memory |
-| Evidence | Screenshot or voice → structured payout data (Nemotron VL) |
+| Evidence | Screenshot → structured payout data (Nemotron VL). Voice notes → text (Whisper) |
 | Auditor | Deterministic pay math, expected vs actual (no LLM arithmetic) |
 | Rights Researcher | Rate cards, incentive terms, gig-worker laws, grievance channels (web search, every fact quoted) |
 | Advocate | Complaint drafts up the Karnataka ladder (in-app → IDRC → Welfare Board) with deadlines tracked. The worker approves every one |
@@ -90,6 +90,16 @@ Try it: `uv run python scripts/research.py law --state karnataka`, or `--demo` f
 The model writes only the body of the complaint. Like the Explainer, every ₹ amount must come from the audit and the amount owed must be there, and it may not cite laws or links. The address, the legal basis (only the clauses that fit the problem) and the "send me an Action Taken Report" request are added by code from the ladder. Nothing is sent by PayCheck: the worker reads the draft and replies **SEND** (a different word from the YES that confirms a screenshot), which starts the deadline clocks.
 
 Try it: in `scripts/chat.py --fresh`, `/truth swiggy_weekly_missing_bonus`, `yes`, `appeal`, `send`, `status`, `escalate`.
+
+## Languages and voice
+Everything PayCheck says comes in **Hindi, Bengali or Kannada** as well as English. Reports are written by the Explainer's model, which works in any language. Every fixed line (help, "is this correct?", deadlines, how to file) is translated by hand in `src/paycheck/i18n.py`, because those lines carry amounts, dates and the reply words, and a model paraphrasing them at run time could change them. Complaints stay in English because they go to the platform. The worker is told this.
+
+- **Keywords in every language**, in their own script, in Latin letters, and as Whisper writes the English word ("YES" said in Hindi comes back as "येस"). A yes word next to a no word ("सही नहीं है") gets "please reply YES or NO" instead of a guess.
+- **The language follows the worker**: writing or speaking in Devanagari, Bengali or Kannada script switches the replies, with a note on how to switch back.
+- **Voice notes** (`src/paycheck/voice.py`) are transcribed by Whisper (`whisper-large-v3` on Groq's free tier; any OpenAI-compatible endpoint works) and then routed like typed text. The reply shows "🎤 I heard: …", so a misheard YES or SEND is visible. Whisper is given the worker's language once it's known, because left to guess it heard a one-word "भेजो" as Korean.
+- **Spoken replies** use the Mac's own voices (Lekha, Piya, Soumya) for the demo. The complaint itself isn't read aloud. On a server without voices the worker still gets the text.
+
+Try it: `uv run python scripts/chat.py --fresh`, then `/truth swiggy_weekly_missing_bonus`, `/speak हाँ, सही है`, `/speak शिकायत लिखो`, `/speak भेजो`. Or type `ಕನ್ನಡ`, `বাংলা`, or any Hindi sentence.
 
 ## Principles
 - The LLM never does pay math. All arithmetic lives in the deterministic Auditor.

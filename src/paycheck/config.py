@@ -13,6 +13,12 @@ class Settings(BaseSettings):
     vision_model: str = ""
     tavily_api_key: str = ""
 
+    # Voice notes → text: any OpenAI-compatible /audio/transcriptions endpoint.
+    # Default Groq Whisper (free tier). Its key falls back to GROQ_API_KEY.
+    asr_base_url: str = "https://api.groq.com/openai/v1"
+    asr_api_key: str = ""
+    asr_model: str = "whisper-large-v3"
+
     # Keys for the named providers below (used by --provider in the scripts).
     nvidia_api_key: str = ""
     gemini_api_key: str = ""

@@ -1047,6 +1047,92 @@ They're different consents with different stakes. YES says "you read my screensh
 
 ---
 
+## Day 9 — Hindi, Bengali, Kannada, and voice notes (2026-09-30)
+
+### What changed (files)
+- `src/paycheck/i18n.py` (new): a hand-written translation table for every fixed line (help, confirm, deadlines, ladder steps, how to file, the Explainer's fallback template) in Hindi, Bengali and Kannada. Also dates in each language, detecting the language from the script, and text prepared for speech ("₹1,250" → "1250 रुपये").
+- `src/paycheck/voice.py` (new): `transcribe()` sends voice notes to Whisper through any OpenAI-compatible endpoint (Groq by default). `speak()` makes an `.m4a` with the Mac's Lekha, Piya and Soumya voices.
+- `src/paycheck/orchestrator.py`: Hindi, Bengali and Kannada keywords, a new `unclear` intent, `Message.audio`, and `Reply.language/.speech/.heard`. Also switching the language from the script, and translating every reply.
+- `evidence.py`, `explainer.py`, `advocate.py`: `confirmation_text`, `template_text` and `how_to_file` take a language. The Explainer prompt now says to write in the language's own script.
+- `config.py`, `.env.example`: `ASR_BASE_URL / ASR_API_KEY / ASR_MODEL` (the key falls back to `GROQ_API_KEY`).
+- `scripts/chat.py`: `/voice file` sends a recorded note, and `/speak text` has the Mac say it and sends that as a voice note. Replies to voice are played aloud (`--mute` turns this off).
+- Tests: `test_i18n.py`, `test_voice.py`, `test_languages.py`. 248 → 399 (many are one check per translated line).
+
+### Commands used
+```bash
+say -v '?' | grep _IN                      # which Indian voices this Mac has
+say -v Lekha "..." -o hi.aiff && afconvert -f WAVE -d LEI16@16000 hi.aiff hi.wav   # test clips, no ffmpeg
+uv run pytest -q
+printf '%s\n' "/truth swiggy_weekly_missing_bonus" "/speak हाँ, सही है" "/speak भेजो" | uv run python scripts/chat.py --fresh --mute
+```
+
+### Concepts and decisions explained
+
+**1. Why hand-translate instead of asking the model to translate every reply?**
+Fixed lines carry the things that must not change: amounts, deadline dates, and the reply words (YES, SEND). A model could turn "Last day: Mon 28 Sep" into a different date, or drop "SEND", and nothing would notice. A table is checked once and never drifts. The tests enforce that every line has all three languages and the same `{placeholders}`, that reply words like SEND survive translation, and that a whole Hindi, Bengali or Kannada chat has no English sentence left (except the complaint). The model still writes the *report*, where free wording helps, and that text is already guarded by the ₹ check.
+
+**2. gettext style: the English sentence is the key**
+`tr("Hindi", "Dates I'm tracking:")`. Code reads the same as before, a missing translation falls back to English instead of crashing, and the ladder JSON didn't need a new schema: its step names and labels are looked up the same way. One Python detail: `tr(language, english, /, **values)` uses positional-only parameters. Without the `/`, a template with a `{language}` placeholder crashed with "got multiple values for argument 'language'".
+
+**3. Test the speech tools before choosing them**
+I made test clips with the Mac's own voices (no microphone or ffmpeg needed) and tried two transcribers:
+- **Groq Whisper-large-v3**: Hindi and Kannada came back nearly word-perfect, Bengali with spelling slips, in about 0.5 s.
+- **Nemotron Omni** (already our vision model): it did hear the audio, but it wrote *"Mira pichli haftika bunas nahi aya, hisab dikhao"*, Hindi in Latin letters. Neither the Hindi keywords nor the Hindi reports can use that.
+
+So Whisper was chosen from evidence, not from a guess. For output, `say` has Hindi, Bengali and Kannada voices and can write `.m4a`, which WhatsApp accepts. A round trip (text → voice → Whisper) was understandable in all three languages.
+
+**4. The live run found what unit tests couldn't**
+- A one-word **"भेजो" came back as Korean "비죠"**, and spoken Kannada was detected as **Telugu**. Short clips give Whisper too little to guess the language from. Fix: once the worker has a language, pass it to Whisper. Guessing is only used while they're on English, so a first Hindi voice note still switches them.
+- A spoken "YES" comes back as **"येस"**. The keywords now include English command words as Whisper writes them in each script.
+
+**5. Ambiguous consent is asked again, not guessed**
+"सही नहीं है" (not correct) starts with a yes-word, and before today it counted as YES. Now a yes-word next to a no-word returns `unclear`: "please reply YES or NO". The reading stays pending. Guessing either way is worse: a false YES audits a misread, and a false NO throws away a good one.
+
+**6. Voice safety: show what was heard**
+Every reply to a voice note starts "🎤 I heard: …". YES and SEND work by voice, but the worker can see exactly what was understood. SEND still has to be the whole message, so "हाँ भेज दो" confirms a screenshot but never approves a complaint (there's a test for that).
+
+**7. What gets spoken**
+`Reply.speech` is the text, minus bullets and emoji, with ₹ amounts as words. The draft complaint is *not* read aloud, since nobody wants an English complaint read to them in a Hindi voice. They hear the instructions around it.
+
+**8. Follow the worker's script**
+Someone who writes "हिसाब दिखाओ" wants Hindi, so the language switches, with a one-line note on how to switch back. Latin letters ("hisaab") switch nothing, because they could be English. One exception: Marathi uses Devanagari too, so a Marathi worker writing in Devanagari stays on Marathi.
+
+### Bugs / surprises and how they were fixed
+- `tr()` crashed on `{language}` placeholders → made its first parameters positional-only.
+- Whisper heard a one-word SEND as Korean and Kannada as Telugu → the worker's language is passed as a hint.
+- "YES" said aloud became "येस" → added to the keywords.
+- "सही नहीं है" used to count as YES → new `unclear` intent.
+- The model's Hindi report wrote "पayout" (mixed scripts) → the prompt now says to use the language's own script. It still writes "₹600.00" sometimes. The ₹ check allows it, but it looks odd.
+- My leak test flagged "In-app support" inside the escalated **complaint**, which is meant to be English. The test was wrong: it stripped only the first complaint's text.
+
+### Interview questions
+<details><summary>Q: How do you localize an LLM product without the model changing facts?</summary>
+I split the text in two. Free-form explanations are written by the model in the target language, and code checks every rupee amount against the audit. Fixed text that carries facts (dates, deadlines, amounts, the words to reply with) comes from a hand-translated table filled in by code. Tests make sure every line exists in every language with the same placeholders, and that a full chat in Hindi has no English left.
+</details>
+
+<details><summary>Q: How did you choose the speech-to-text model?</summary>
+I made test clips in all three languages with the OS's own voices and ran them through the candidates. Whisper-large-v3 gave the right script and near-exact words in about half a second. Nemotron Omni heard the audio but wrote Hindi in Latin letters, which my keyword router can't use. Then a live end-to-end run showed a problem the clip test missed: one-word replies get detected as the wrong language. So the worker's known language is passed to Whisper as a hint.
+</details>
+
+<details><summary>Q: Is it safe to let a voice note approve an action?</summary>
+Only with guardrails. Every voice reply echoes the transcript, so a mishearing is visible. The approval word must be the whole message, and it is a different word from ordinary confirmation. Mixed answers like "yes, not correct" are asked again, not guessed. And PayCheck never files anything itself: SEND means the worker has decided to file, and only then do the deadline clocks start.
+</details>
+
+<details><summary>Q: What's the trade-off in passing a language hint to Whisper?</summary>
+Hints fix short clips ("भेजो" stops being Korean), but a Hindi-set worker who suddenly speaks Kannada gets Kannada words forced into Hindi script. I chose to favour the common case: short replies in the language the worker already uses. Switching languages is still possible by typing the language name, and the language names also work written in other scripts ("कन्नड़").
+</details>
+
+### Open items carried forward
+- [ ] **Native-speaker review** of the Hindi, Bengali and Kannada tables before the demo (Day 23). They're my translations, and Bengali and Kannada especially need a check.
+- [ ] Switching language **by voice** away from a non-English language is unreliable (Hindi-hinted Whisper heard "कन्नड़" as "कनर"). Typing works. Maybe detect first when the hinted transcript matches no keyword.
+- [ ] Finding details in the Explainer's *fallback* template are still English (the Auditor writes them). The model's report is fully translated.
+- [ ] The model sometimes writes "₹600.00". Consider giving it pre-formatted amounts.
+- [ ] Spoken replies need a server voice for deploy (Day 20): `say` is macOS only. WhatsApp voice notes (Ogg/Opus) go straight to Whisper, no conversion needed.
+- [ ] Bengali transcription is the weakest (spelling slips such as "হিশাব" are in the keywords). Watch it with real riders.
+- [ ] Carried: rate-card fix #1 (Day 10), re-date demo screens (Day 23), worker's state at onboarding (Day 11), Board 30-day source, Nebius before Day 20.
+
+---
+
 <!-- Template for the next days:
 
 ## Day N — <title> (<date>)

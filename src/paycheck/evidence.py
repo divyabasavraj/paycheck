@@ -20,6 +20,7 @@ from enum import StrEnum
 from pydantic import BaseModel, Field, ValidationError
 
 from paycheck.config import settings
+from paycheck.i18n import day, tr
 from paycheck.image_quality import quality_problem
 from paycheck.llm import get_client
 from paycheck.schemas import Order, PayoutStatement
@@ -205,44 +206,51 @@ def _day(d: date, year: bool = False) -> str:
     return f"{d.day} {d:%b}" + (f" {d.year}" if year else "")
 
 
-def confirmation_text(result: EvidenceResult) -> str:
-    """What the worker is asked to confirm before anything is audited."""
+def confirmation_text(result: EvidenceResult, language: str = "English") -> str:
+    """What the worker is asked to confirm before anything is audited, in their language.
+    Labels read off the screen (earnings lines, bonus names) stay as the app shows them."""
+    def t(english: str, **values) -> str:
+        return tr(language, english, **values)
+
     if result.screen_type == ScreenType.UNKNOWN:
-        return (f"I couldn't read this screenshot. {result.reason or ''} "
-                "Please send a clearer photo: the whole screen, in focus, without glare.").replace("  ", " ")
+        return t("I couldn't read this screenshot. {reason} Please send a clearer photo: the whole screen, "
+                 "in focus, without glare.", reason=result.reason or "").replace("  ", " ")
 
     if result.statement:
         s = result.statement
-        lines = [f"Here's what I read from your {s.platform.value.title()} payout "
-                 f"({_day(s.period_start)} – {_day(s.period_end, year=True)}):"]
+        lines = [t("Here's what I read from your {platform} payout ({start} – {end}):", platform=s.platform.value.title(),
+                   start=day(s.period_start, language), end=day(s.period_end, language, year=True))]
         if s.order_count is not None:
-            lines.append(f"• Orders: {s.order_count}")
+            lines.append(f"• {t('Orders')}: {s.order_count}")
         for line in s.earnings_lines:
             lines.append(f"• {line.label}: {rupees(line.amount)}")
         if not s.earnings_lines and s.order_earnings is not None:
-            lines.append(f"• Order earnings: {rupees(s.order_earnings)}")
+            lines.append(f"• {t('Order earnings')}: {rupees(s.order_earnings)}")
         for i in s.incentives:
-            lines.append(f"• Bonus – {i.name}: {i.completed_orders}/{i.target_orders} orders, "
-                         f"promised {rupees(i.promised_amount)}, paid {rupees(i.paid_amount)}")
+            lines.append("• " + t("Bonus – {name}: {done}/{target} orders, promised {promised}, paid {paid}",
+                                  name=i.name, done=i.completed_orders, target=i.target_orders,
+                                  promised=rupees(i.promised_amount), paid=rupees(i.paid_amount)))
         for d in s.deductions:
             name = d.label or d.reason or d.type.value.replace("_", " ")
-            lines.append(f"• Deducted – {name}: {rupees(d.amount)}" + ("" if d.reason else " (no reason given)"))
-        lines.append(f"• Net paid: {rupees(s.reported_net)}")
+            lines.append("• " + t("Deducted – {name}: {amount}", name=name, amount=rupees(d.amount))
+                         + ("" if d.reason else t(" (no reason given)")))
+        lines.append(f"• {t('Net paid')}: {rupees(s.reported_net)}")
     else:
         o = result.order
-        lines = [f"Here's what I read from your {o.platform.value.title()} order {o.order_id} "
-                 f"({_day(o.completed_at.date(), year=True)}, {o.completed_at:%-I:%M %p}):"]
-        trip = [f"pickup {o.pickup_distance_km} km" if o.pickup_distance_km is not None else "",
-                f"drop {o.drop_distance_km} km" if o.drop_distance_km is not None else "",
-                f"waited {o.wait_minutes} min" if o.wait_minutes is not None else ""]
+        lines = [t("Here's what I read from your {platform} order {order} ({day}, {time}):",
+                   platform=o.platform.value.title(), order=o.order_id,
+                   day=day(o.completed_at.date(), language, year=True), time=f"{o.completed_at:%-I:%M %p}")]
+        trip = [t("pickup {km} km", km=o.pickup_distance_km) if o.pickup_distance_km is not None else "",
+                t("drop {km} km", km=o.drop_distance_km) if o.drop_distance_km is not None else "",
+                t("waited {minutes} min", minutes=o.wait_minutes) if o.wait_minutes is not None else ""]
         if any(trip):
-            lines.append("• Trip: " + ", ".join(t for t in trip if t))
+            lines.append(f"• {t('Trip')}: " + ", ".join(x for x in trip if x))
         for label, amount in [("Base pay", o.base_pay), ("Distance pay", o.distance_pay),
                               ("Waiting pay", o.wait_pay), ("Surge", o.surge_pay), ("Tip", o.tip)]:
-            lines.append(f"• {label}: {rupees(amount)}")
-        lines.append(f"• Total: {rupees(o.total_pay)}")
+            lines.append(f"• {t(label)}: {rupees(amount)}")
+        lines.append(f"• {t('Total')}: {rupees(o.total_pay)}")
 
     if result.warnings:
-        lines += ["", "Please check:"] + [f"⚠ {w}" for w in result.warnings]
-    lines += ["", "Is this correct? Reply YES, or tell me what's different."]
+        lines += ["", t("Please check:")] + [f"⚠ {w}" for w in result.warnings]
+    lines += ["", t("Is this correct? Reply YES, or tell me what's different.")]
     return "\n".join(lines)
