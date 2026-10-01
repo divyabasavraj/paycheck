@@ -19,6 +19,14 @@ class Settings(BaseSettings):
     asr_api_key: str = ""
     asr_model: str = "whisper-large-v3"
 
+    # WhatsApp Cloud API (Day 11). From the Meta app dashboard: WhatsApp → API Setup, and
+    # App settings → Basic for the secret. The verify token is any string you choose.
+    whatsapp_token: str = ""
+    whatsapp_phone_number_id: str = ""
+    whatsapp_verify_token: str = ""
+    whatsapp_app_secret: str = ""
+    whatsapp_api_version: str = "v23.0"
+
     # Keys for the named providers below (used by --provider in the scripts).
     nvidia_api_key: str = ""
     gemini_api_key: str = ""

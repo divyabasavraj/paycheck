@@ -76,10 +76,11 @@ def render(screen: Screen) -> Image.Image:
             ry += 58
         y += card_h + 24
 
-    d.rounded_rectangle([24, y, W - 24, y + 110], radius=18, fill=screen.accent)
-    draw_text(d, (48, y + 38), screen.total_label, 30, fill="white", bold=True)
-    draw_text(d, (W - 48, y + 34), screen.total_value, 40, fill="white", bold=True, anchor="ra")
-    y += 140
+    if screen.total_label:  # a rate card has no total
+        d.rounded_rectangle([24, y, W - 24, y + 110], radius=18, fill=screen.accent)
+        draw_text(d, (48, y + 38), screen.total_label, 30, fill="white", bold=True)
+        draw_text(d, (W - 48, y + 34), screen.total_value, 40, fill="white", bold=True, anchor="ra")
+        y += 140
     for line in screen.footer:
         draw_text(d, (32, y), line, 20, fill=MUTED)
         y += 32
@@ -281,11 +282,39 @@ ORDER_SCREENS = [
     ),
 ]
 
+# Day 10: the app's own rate card. Its rules differ from the illustrative Swiggy card in
+# data/rate_cards.json (5 free waiting minutes, not 10; ₹1.50/min, not ₹1), so a test can see
+# that the worker's card, not the built-in one, is what the order gets checked against.
+RATE_CARD_SCREENS = [
+    Screen(
+        name="swiggy_rate_card",
+        platform="Swiggy",
+        accent="#E8710A",
+        title="Rate Card",
+        subtitle="Bengaluru  ·  Effective from 01 Sep 2026",
+        sections=[
+            ("PER ORDER", [Row("Minimum pay per order", "₹25.00")]),
+            ("DISTANCE", [Row("Pickup + drop distance", "₹5.00 / km")]),
+            ("WAITING AT RESTAURANT", [Row("First 5 minutes", "Free"),
+                                       Row("After 5 minutes", "₹1.50 / min")]),
+        ],
+        total_label="",
+        total_value="",
+        footer=["Rates apply to orders delivered in Bengaluru."],
+        planted_issue="None: a rate card, not a payout. With it, swiggy_order_wait_unpaid is owed "
+                      "₹33 (22 min × ₹1.50) instead of ₹17 under the illustrative card.",
+        truth=dict(
+            platform="swiggy", effective_from="2026-09-01", min_per_order="25.00", per_km="5.00",
+            paid_km="pickup_and_drop", free_wait_minutes=5, wait_pay_per_minute="1.50",
+        ),
+    ),
+]
+
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     manifest = []
-    for kind, screens in (("payout_statement", SCREENS), ("order", ORDER_SCREENS)):
+    for kind, screens in (("payout_statement", SCREENS), ("order", ORDER_SCREENS), ("rate_card", RATE_CARD_SCREENS)):
         for s in screens:
             render(s).save(OUT / f"{s.name}.png")
             (OUT / f"{s.name}.json").write_text(json.dumps(s.truth, indent=2, ensure_ascii=False))

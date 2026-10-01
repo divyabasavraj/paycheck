@@ -112,8 +112,9 @@ def main():
             rows.append(dict(name=name, seconds=seconds, error=error))
             continue
 
-        extracted = result.statement or result.order
+        extracted = result.statement or result.order or result.rate_card
         got = extracted.model_dump(mode="json") if extracted else {}
+        got.pop("source", None)  # set by code, not read off the screen
         checked, mistakes = compare(got, truth)
         total_checked += checked
         total_wrong += len(mistakes)

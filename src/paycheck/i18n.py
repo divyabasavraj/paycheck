@@ -43,6 +43,7 @@ RUPEES = {"English": "rupees", "Hindi": "रुपये", "Bengali": "টাক
 
 HELP = ("Hi, I'm PayCheck. I check whether a delivery app paid you what its own rules say.\n\n"
         "• Send a screenshot of a payout or an order, and I'll check it.\n"
+        "• Send your app's rate card screen too, and I'll check your pay against it.\n"
         "• Send HISTORY to see what I've checked and what you're owed.\n"
         "• Send APPEAL and I'll write the complaint for money you're owed.\n"
         "• Send STATUS to see your complaints and their deadlines.\n"
@@ -54,6 +55,7 @@ CATALOG: dict[str, dict[str, str]] = {
     HELP: {
         "Hindi": "नमस्ते, मैं PayCheck हूँ। मैं देखता हूँ कि डिलीवरी ऐप ने आपको उसके अपने नियमों के हिसाब से पूरा पैसा दिया या नहीं।\n\n"
                  "• पेआउट या ऑर्डर का स्क्रीनशॉट भेजें, मैं उसे जाँचूँगा।\n"
+                 "• अपने ऐप के रेट कार्ड का स्क्रीनशॉट भी भेजें, मैं आपके पैसे उसी से मिलाऊँगा।\n"
                  "• हिसाब (HISTORY) भेजें: अब तक की जाँच और आपका बकाया देखें।\n"
                  "• शिकायत (APPEAL) भेजें: आपके बकाया पैसे के लिए मैं शिकायत लिख दूँगा।\n"
                  "• स्टेटस (STATUS) भेजें: अपनी शिकायतें और उनकी आख़िरी तारीख़ें देखें।\n"
@@ -61,6 +63,7 @@ CATALOG: dict[str, dict[str, str]] = {
                  "• लिखने की जगह वॉइस नोट भी भेज सकते हैं।",
         "Bengali": "নমস্কার, আমি PayCheck। ডেলিভারি অ্যাপ তার নিজের নিয়ম অনুযায়ী আপনাকে পুরো টাকা দিয়েছে কি না, আমি তা দেখি।\n\n"
                    "• পেআউট বা অর্ডারের স্ক্রিনশট পাঠান, আমি দেখে দেব।\n"
+                   "• আপনার অ্যাপের রেট কার্ডের স্ক্রিনশটও পাঠান, আমি আপনার টাকা সেটা দিয়েই মিলিয়ে দেখব।\n"
                    "• হিসাব (HISTORY) পাঠান: কী কী দেখা হয়েছে আর আপনার কত পাওনা, দেখুন।\n"
                    "• অভিযোগ (APPEAL) পাঠান: আপনার পাওনা টাকার জন্য আমি অভিযোগ লিখে দেব।\n"
                    "• স্ট্যাটাস (STATUS) পাঠান: আপনার অভিযোগ আর তার শেষ তারিখগুলো দেখুন।\n"
@@ -68,6 +71,7 @@ CATALOG: dict[str, dict[str, str]] = {
                    "• লেখার বদলে ভয়েস নোটও পাঠাতে পারেন।",
         "Kannada": "ನಮಸ್ಕಾರ, ನಾನು PayCheck. ಡೆಲಿವರಿ ಆ್ಯಪ್ ತನ್ನದೇ ನಿಯಮಗಳ ಪ್ರಕಾರ ನಿಮಗೆ ಪೂರ್ತಿ ಹಣ ಕೊಟ್ಟಿದೆಯೇ ಎಂದು ನಾನು ಪರಿಶೀಲಿಸುತ್ತೇನೆ.\n\n"
                    "• ಪೇಔಟ್ ಅಥವಾ ಆರ್ಡರ್‌ನ ಸ್ಕ್ರೀನ್‌ಶಾಟ್ ಕಳುಹಿಸಿ, ನಾನು ಪರಿಶೀಲಿಸುತ್ತೇನೆ.\n"
+                   "• ನಿಮ್ಮ ಆ್ಯಪ್‌ನ ರೇಟ್ ಕಾರ್ಡ್ ಸ್ಕ್ರೀನ್‌ಶಾಟ್ ಕೂಡ ಕಳುಹಿಸಿ, ನಿಮ್ಮ ಹಣವನ್ನು ಅದರ ಪ್ರಕಾರ ಪರಿಶೀಲಿಸುತ್ತೇನೆ.\n"
                    "• ಲೆಕ್ಕ (HISTORY) ಕಳುಹಿಸಿ: ಇಲ್ಲಿಯವರೆಗಿನ ಪರಿಶೀಲನೆ ಮತ್ತು ನಿಮಗೆ ಬರಬೇಕಾದ ಹಣ ನೋಡಿ.\n"
                    "• ದೂರು (APPEAL) ಕಳುಹಿಸಿ: ನಿಮಗೆ ಬರಬೇಕಾದ ಹಣಕ್ಕೆ ನಾನು ದೂರು ಬರೆದು ಕೊಡುತ್ತೇನೆ.\n"
                    "• ಸ್ಟೇಟಸ್ (STATUS) ಕಳುಹಿಸಿ: ನಿಮ್ಮ ದೂರುಗಳು ಮತ್ತು ಅವುಗಳ ಕೊನೆಯ ದಿನಾಂಕಗಳನ್ನು ನೋಡಿ.\n"
@@ -76,6 +80,11 @@ CATALOG: dict[str, dict[str, str]] = {
     },
 
     # --- Orchestrator ---
+    "Sorry, something went wrong on my side. Please try again in a minute.": {
+        "Hindi": "माफ़ कीजिए, मेरी तरफ़ से कुछ गड़बड़ हो गई। एक मिनट बाद फिर से कोशिश करें।",
+        "Bengali": "দুঃখিত, আমার দিকে কিছু একটা গোলমাল হয়েছে। এক মিনিট পরে আবার চেষ্টা করুন।",
+        "Kannada": "ಕ್ಷಮಿಸಿ, ನನ್ನ ಕಡೆಯಿಂದ ಏನೋ ತಪ್ಪಾಯಿತು. ಒಂದು ನಿಮಿಷದ ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+    },
     "Sorry, I couldn't read that screenshot just now. Please try again in a minute.": {
         "Hindi": "माफ़ कीजिए, अभी मैं वह स्क्रीनशॉट पढ़ नहीं पाया। एक मिनट बाद फिर से भेजें।",
         "Bengali": "দুঃখিত, এখন স্ক্রিনশটটা পড়তে পারলাম না। এক মিনিট পরে আবার পাঠান।",
@@ -315,6 +324,46 @@ CATALOG: dict[str, dict[str, str]] = {
     "Tip": {"Hindi": "टिप", "Bengali": "টিপ", "Kannada": "ಟಿಪ್"},
     "Total": {"Hindi": "कुल", "Bengali": "মোট", "Kannada": "ಒಟ್ಟು"},
     "Please check:": {"Hindi": "कृपया देख लें:", "Bengali": "একবার দেখে নিন:", "Kannada": "ದಯವಿಟ್ಟು ಪರಿಶೀಲಿಸಿ:"},
+    "Here's what I read from your {platform} rate card (from {day}):": {
+        "Hindi": "आपके {platform} रेट कार्ड में मैंने यह पढ़ा ({day} से):",
+        "Bengali": "আপনার {platform} রেট কার্ডে আমি এটা পড়লাম ({day} থেকে):",
+        "Kannada": "ನಿಮ್ಮ {platform} ರೇಟ್ ಕಾರ್ಡ್‌ನಲ್ಲಿ ನಾನು ಓದಿದ್ದು ಇದು ({day} ರಿಂದ):",
+    },
+    "Minimum per order: {amount}": {
+        "Hindi": "हर ऑर्डर पर कम से कम: {amount}",
+        "Bengali": "প্রতি অর্ডারে কমপক্ষে: {amount}",
+        "Kannada": "ಪ್ರತಿ ಆರ್ಡರ್‌ಗೆ ಕನಿಷ್ಠ: {amount}",
+    },
+    "Pay per km: {amount}, for pickup and drop distance": {
+        "Hindi": "हर किमी पर: {amount}, पिकअप और ड्रॉप दोनों की दूरी के लिए",
+        "Bengali": "প্রতি কিমিতে: {amount}, পিকআপ আর ড্রপ দুটোর দূরত্বের জন্য",
+        "Kannada": "ಪ್ರತಿ ಕಿಮೀಗೆ: {amount}, ಪಿಕಪ್ ಮತ್ತು ಡ್ರಾಪ್ ಎರಡರ ದೂರಕ್ಕೆ",
+    },
+    "Pay per km: {amount}, for drop distance": {
+        "Hindi": "हर किमी पर: {amount}, ड्रॉप की दूरी के लिए",
+        "Bengali": "প্রতি কিমিতে: {amount}, ড্রপের দূরত্বের জন্য",
+        "Kannada": "ಪ್ರತಿ ಕಿಮೀಗೆ: {amount}, ಡ್ರಾಪ್ ದೂರಕ್ಕೆ",
+    },
+    "Long-distance return pay: {amount} for drops over {km} km": {
+        "Hindi": "लंबी दूरी की वापसी का पैसा: {km} किमी से लंबे ड्रॉप पर {amount}",
+        "Bengali": "দূরের ফেরার টাকা: {km} কিমির বেশি ড্রপে {amount}",
+        "Kannada": "ದೂರದ ವಾಪಸಾತಿ ಹಣ: {km} ಕಿಮೀಗಿಂತ ಉದ್ದದ ಡ್ರಾಪ್‌ಗೆ {amount}",
+    },
+    "Waiting pay: {amount} a minute after the first {minutes} minutes": {
+        "Hindi": "इंतज़ार का पैसा: पहले {minutes} मिनट के बाद हर मिनट {amount}",
+        "Bengali": "অপেক্ষার টাকা: প্রথম {minutes} মিনিটের পর প্রতি মিনিটে {amount}",
+        "Kannada": "ಕಾಯುವ ಹಣ: ಮೊದಲ {minutes} ನಿಮಿಷಗಳ ನಂತರ ಪ್ರತಿ ನಿಮಿಷಕ್ಕೆ {amount}",
+    },
+    "Waiting pay: {amount} a minute": {
+        "Hindi": "इंतज़ार का पैसा: हर मिनट {amount}",
+        "Bengali": "অপেক্ষার টাকা: প্রতি মিনিটে {amount}",
+        "Kannada": "ಕಾಯುವ ಹಣ: ಪ್ರತಿ ನಿಮಿಷಕ್ಕೆ {amount}",
+    },
+    "Saved. I'll check your {platform} pay from {day} on against this rate card from your app.": {
+        "Hindi": "सेव कर लिया। {day} से आपके {platform} के पैसे की जाँच मैं आपके ऐप के इसी रेट कार्ड से करूँगा।",
+        "Bengali": "সেভ করে রাখলাম। {day} থেকে আপনার {platform}-এর টাকা আমি আপনার অ্যাপের এই রেট কার্ড দিয়েই মিলিয়ে দেখব।",
+        "Kannada": "ಉಳಿಸಿದ್ದೇನೆ. {day} ರಿಂದ ನಿಮ್ಮ {platform} ಹಣವನ್ನು ನಿಮ್ಮ ಆ್ಯಪ್‌ನ ಈ ರೇಟ್ ಕಾರ್ಡ್ ಪ್ರಕಾರ ಪರಿಶೀಲಿಸುತ್ತೇನೆ.",
+    },
     "Is this correct? Reply YES, or tell me what's different.": {
         "Hindi": "क्या यह सही है? हाँ (YES) लिखें, या बताएँ क्या अलग है।",
         "Bengali": "এটা কি ঠিক? হ্যাঁ (YES) লিখুন, বা বলুন কী আলাদা।",

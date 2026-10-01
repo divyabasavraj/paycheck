@@ -28,7 +28,7 @@ from pydantic import BaseModel
 
 from paycheck import advocate
 from paycheck.advocate import Appeal, Ladder, clocks, how_to_file, load_ladder
-from paycheck.auditor import AuditReport, FindingCategory, audit
+from paycheck.auditor import AuditReport, FindingCategory, RateCard, audit, load_rate_cards, with_worker_cards
 from paycheck.evidence import EvidenceResult, ScreenType, confirmation_text, extract, rupees
 from paycheck import explainer
 from paycheck.explainer import Explanation
@@ -121,6 +121,7 @@ class Orchestrator:
         state: str = "karnataka",  # per-worker state comes with onboarding; Bengaluru is the demo
         today: Callable[[], date] = date.today,
         hear: Callable[[bytes, str, str], Transcript] | None = None,
+        cards: list[RateCard] | None = None,
     ):
         self.memory = memory
         self.read_screen = read_screen or (lambda image, mime: extract(image, mime=mime, reads=2))
@@ -129,6 +130,7 @@ class Orchestrator:
         self.ladder = load_ladder(state)
         self.today = today
         self.hear = hear or (lambda audio, mime, language: transcribe(audio, mime, language))
+        self.cards = load_rate_cards() if cards is None else cards
 
     def handle(self, message: Message) -> Reply:
         worker = message.worker_id
@@ -196,7 +198,9 @@ class Orchestrator:
         if result is None:
             return Reply(agent="orchestrator", text=self._t(worker, "There's nothing waiting to check. "
                                                                     "Send me a screenshot of a payout or an order."))
-        report = audit(result)
+        if result.rate_card:
+            return self._save_rate_card(worker, result.rate_card)
+        report = audit(result, with_worker_cards(self.cards, self.memory.rate_cards(worker)))
         saved = self.memory.save_audit(worker, report)
         self.memory.set_pending(worker, None)
         text = self.explain(report, self.memory.language(worker)).text
@@ -207,6 +211,13 @@ class Orchestrator:
             text += "\n\n" + self._t(worker, "Reply APPEAL and I'll write the complaint to {platform} for you.",
                                      platform=report.platform.value.title())
         return Reply(agent="auditor", text=text)
+
+    def _save_rate_card(self, worker: str, card: RateCard) -> Reply:
+        self.memory.save_rate_card(worker, card)
+        self.memory.set_pending(worker, None)
+        return Reply(agent="auditor", text=self._t(
+            worker, "Saved. I'll check your {platform} pay from {day} on against this rate card from your app.",
+            platform=card.platform.value.title(), day=day(card.effective_from, self.memory.language(worker), year=True)))
 
     def _reject(self, message: Message) -> Reply:
         worker = message.worker_id

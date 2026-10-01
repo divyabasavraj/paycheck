@@ -1133,6 +1133,137 @@ Hints fix short clips ("भेजो" stops being Korean), but a Hindi-set worke
 
 ---
 
+## Day 10 — Full-pipeline tests, and the worker's own rate card (2026-10-01)
+
+### What changed (files)
+- `src/paycheck/schemas.py`: `RateCard` moved here from the Auditor (so the Evidence agent can build one without a circular import), split into `RateRules` (the rules), `RateCard` (rules + platform + date + source) and `RateCardScreen` (what the model reads: the start date is optional, and there's no source field).
+- `src/paycheck/evidence.py`: a third screen type, `rate_card`. The prompt describes it, and `rate_card_result()` turns the reading into a `RateCard` with the source written by code. A screen with no rates becomes `unknown`. With no start date, the card counts from the day it was sent, with a warning. `confirmation_text` lists the rules.
+- `src/paycheck/memory.py`: a `rate_cards` table, one row per worker, platform and start date (sending the same card again replaces it).
+- `src/paycheck/auditor.py`: `with_worker_cards()`. Also a ₹0 deduction row is no longer an "unexplained deduction".
+- `src/paycheck/orchestrator.py`: YES on a rate card saves it instead of auditing. Audits use the worker's cards.
+- `src/paycheck/i18n.py`: the new lines and a help bullet in Hindi, Bengali and Kannada.
+- `scripts/make_mock_screenshots.py`: a new mock `swiggy_rate_card` (5 free waiting minutes, then ₹1.50/min, different from the illustrative card on purpose). The existing PNGs came out byte-identical.
+- `scripts/chat.py` (`/truth swiggy_rate_card`), `score_evidence.py`, `audit_mocks.py`, `test_explainer.py`: know about the new kind of screen.
+- `tests/test_pipeline.py` (new): 21 tests. 407 → 428.
+
+### Commands used
+```bash
+uv run python scripts/make_mock_screenshots.py && git status --short data/    # only the new screen changed
+uv run python scripts/extract.py data/mock_screens/swiggy_rate_card.png       # live Nemotron read
+uv run python scripts/score_evidence.py --provider nvidia                     # accuracy regression check
+printf '/truth swiggy_rate_card\nyes\n/truth swiggy_order_wait_unpaid\nyes\nhistory\n' | uv run python scripts/chat.py --fresh --mute
+uv run pytest -q
+```
+
+### Concepts and decisions explained
+
+**1. What "integration test" means here**
+Unit tests check one agent with its neighbours faked. `test_pipeline.py` fakes only what costs money or needs the network, the models, and runs everything else for real. The mock PNGs go through the real image-quality guard, two reads, the sanity checks, the YES step, the Auditor, the template Explainer and Advocate, and a SQLite **file**, and then a *new* Orchestrator on the same file stands in for a server restart. The fake vision model answers with the ground truth of whichever image it receives, so a failure means the pipeline is wrong, not the model.
+
+**2. Rate-card fix #1: whose rules?**
+The Auditor was only as good as `data/rate_cards.json`, and those cards are illustrative. The best source a single worker has is the rate card screen in their own app. So now:
+- The worker sends that screen. The Evidence agent reads it, and the worker confirms it with YES, the same gate as for a payout.
+- **The source is written by code**: "Swiggy app rate card screen, sent by the worker on 1 Oct 2026". The model's JSON has no `source` field, and a test checks that a model claiming "Labour Department notification" is ignored. Where a rule came from is exactly what a complaint will be judged on.
+- **Replace, don't merge.** A worker's own cards replace the built-in ones for that platform. If they were mixed, an illustrative ₹25 followed by the app's real ₹20 would look like a "rate cut" that never happened. Rate changes are only measured between two cards from the same source.
+- **Per worker.** One rider's card doesn't change another rider's audit: rates differ by city, and one misread mustn't spread. Pooling cards comes later, with Collective (Day 17).
+- **No start date shown → from today, and the worker is told.** Back-dating would be a guess, and older payouts keep using the built-in card.
+
+**3. A mock that proves which card was used**
+The mock card has 5 free waiting minutes at ₹1.50/min, while the illustrative card has 10 at ₹1. The same order is then owed ₹33 with the worker's card and ₹17 without. One number shows which card the Auditor used. The test also checks that a second rider, without the card, still gets ₹17.
+
+**4. Regression check after changing a prompt**
+Adding a screen type changed the system prompt every screen sees, so I re-scored all screens: **96.7% (89/92)** against 97.6% (83/85) before. The rate card was perfect. The two new misses (Zepto earnings, a Blinkit "None ₹0" row read as a deduction) didn't repeat when I re-read those screens: Zepto was perfect twice, Blinkit once out of two. That's the run-to-run noise from Day 2, not the prompt. The live app reads twice and flags disagreements. The Blinkit miss still led to a small fix: a ₹0 deduction is never a finding.
+
+### Bugs / surprises and how they were fixed
+- Circular import risk: the Evidence agent needed `RateCard`, which lived in the Auditor, and the Auditor imports the Evidence agent. Fixed by moving it to `schemas.py`, the shared layer.
+- My first pipeline test said "no ⚠ warnings on a perfect read". It failed on Instamart, where the warning is correct (the screen really doesn't add up). The test now expects a warning on exactly that screen.
+
+### Interview questions
+<details><summary>Q: How do you test a multi-agent pipeline without paying for model calls?</summary>
+Fake only the model and keep everything around it real. My fake vision model looks at which image it was sent and answers with that image's ground truth, so the real image checks, double read, validation, confirmation step, audit, memory and restart all run. Model quality is measured separately, by a scoring script against the same ground truth. That keeps the two kinds of failure apart: "the pipeline is wrong" versus "the model misread".
+</details>
+
+<details><summary>Q: Where should a rule's provenance come from in an LLM system?</summary>
+From code, never from the model. The model reads the numbers off the screen, and code attaches where they came from (which app screen, sent by the worker, on which date). If the model could write the source, it could label a misread as an official notification, and the complaint built on it would cite something false.
+</details>
+
+<details><summary>Q: Why didn't you merge the worker's rate card with your built-in one?</summary>
+Because comparing cards from different sources produces fake signals. My Auditor reports a "rate cut" when one card replaces another. Mixing an illustrative card with a real one would report a cut that never happened. So a worker's own cards replace the built-in ones for that platform, and changes are only measured within one source.
+</details>
+
+### Open items carried forward
+- [ ] Evidence **warnings** ("the numbers don't add up", "no start date") are still English in the confirmation message. The lines around them are translated.
+- [ ] Incentive screens (weekly targets shown in the app) could be read the same way, to check a payout that doesn't repeat what was promised.
+- [ ] Nemotron still has run-to-run noise on the Zepto and Blinkit screens. Two reads catch it, but a third read on disagreement might be worth it.
+- [ ] Carried: native-speaker review (Day 23), server voice (Day 20), re-date demo screens (Day 23), Nebius before Day 20.
+
+---
+
+## Day 11 — WhatsApp (2026-10-01)
+
+### What changed (files)
+- `src/paycheck/channel.py` (new): the part every chat app shares. `Incoming` (one received message), a `Channel` protocol (fetch media, send text, send voice), `respond()` (download → Orchestrator → split → send → speak), `Seen` (drops redelivered ids) and `split()` (long replies cut at line breaks).
+- `src/paycheck/whatsapp.py` (new): the WhatsApp Cloud API. `verify_signature()`, `parse_webhook()`, and a `WhatsApp` client: media in two calls (id → URL → bytes), text, and audio (upload, then send by id).
+- `src/paycheck/main.py`: `GET /whatsapp` (Meta's one-time verification) and `POST /whatsapp` (signature check → 200 at once → background `respond`). `/health` says whether WhatsApp is configured.
+- `config.py`, `.env.example`: `WHATSAPP_TOKEN / _PHONE_NUMBER_ID / _VERIFY_TOKEN / _APP_SECRET / _API_VERSION`.
+- `i18n.py`: "Sorry, something went wrong on my side" in all three languages.
+- README: a "WhatsApp" section with the six setup steps.
+- `tests/test_whatsapp.py` (new): 28 tests. 428 → 457.
+
+### Commands used
+```bash
+uv run pytest -q tests/test_whatsapp.py --durations=4      # found a test making a real LLM call
+WHATSAPP_VERIFY_TOKEN=vt WHATSAPP_APP_SECRET=sec uv run uvicorn paycheck.main:app --port 8765 &
+curl "localhost:8765/whatsapp?hub.mode=subscribe&hub.verify_token=vt&hub.challenge=4242"   # → 4242
+SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac sec | awk '{print $NF}')          # sign like Meta
+curl -X POST localhost:8765/whatsapp -d "$BODY" -H "x-hub-signature-256: sha256=$SIG"      # → 200
+```
+
+### Concepts and decisions explained
+
+**1. A channel layer, so the Orchestrator never knows it's WhatsApp**
+Since Day 6 the Orchestrator has taken a `Message` and returned a `Reply`. Day 11 adds a thin layer that does what every chat app needs: download the media, call the Orchestrator, split the reply to the app's limit (4096 characters on WhatsApp), and speak it back if the worker spoke. A channel is anything with `fetch_media`, `send_text` and `send_voice` (a `typing.Protocol`, so no inheritance). Telegram or SMS would be one more small class, and the tests use a `FakeChannel` with the same three methods.
+
+**2. Webhooks: answer fast, work later**
+Meta posts each message to the webhook and expects a quick 200. Reading a screenshot takes 20–50 s (two model reads), and Meta resends a webhook it thinks failed. So the handler only checks the signature and queues the work in FastAPI's `BackgroundTasks`. Because of the resends, every message id is remembered (`Seen`, a bounded `OrderedDict`), so a resent **YES or SEND is never counted twice**. That matters most for SEND, which starts legal deadline clocks.
+
+**3. Signature check, and failing closed**
+Anyone who finds the webhook URL could post "SEND" as any phone number. Meta signs each body with the app secret (`X-Hub-Signature-256: sha256=HMAC(body)`), and the server recomputes it over the **raw bytes** (not re-serialised JSON) and compares with `hmac.compare_digest`, which takes the same time whether the strings match early or late. With no secret configured the webhook returns 503 and accepts nothing. Verification fails closed the same way: an empty verify token never matches.
+
+**4. Every failure still answers the worker**
+A failed media download, an Orchestrator crash, or a missing voice all end in a reply: "please try again" in the worker's language, or the text without the voice note. Silence on WhatsApp looks like the app ignored you.
+
+**5. One message at a time (for now)**
+The Orchestrator and its single SQLite connection were written for one message at a time, and background tasks run on a thread pool. So `bot.handle` runs under one lock, while downloads and sends happen outside it. Enough for the demo. Per-worker locks and a connection per thread belong to hardening (Day 21).
+
+### Bugs / surprises and how they were fixed
+- **A test silently called the real LLM.** The WhatsApp end-to-end test took 15 s. `--durations` showed why: my test bot faked the Explainer but not the Advocate, so APPEAL drafted with live Nemotron. It passed, which is why it was easy to miss. Fixed by faking the drafting model too. The whole suite is back to about 3 s, with no network.
+- **My smoke-test signature was empty.** macOS's LibreSSL prints only the hex for `openssl dgst -hmac`, so `awk '{print $2}'` gave nothing and the server (correctly) said 401. `awk '{print $NF}'` works with both OpenSSL and LibreSSL.
+- `split()` first sent a very long line *before* the text that came ahead of it. Rewritten to flush what it has before hard-cutting, with a test that the order survives.
+
+### Interview questions
+<details><summary>Q: How do you make a webhook handler safe against retries?</summary>
+Make it idempotent. The provider will deliver the same event more than once, so remember each event's id and skip repeats. Here that matters because one message ("SEND") approves a complaint and starts legal deadline clocks. And acknowledge quickly and do slow work in the background, so the provider has fewer reasons to retry.
+</details>
+
+<details><summary>Q: Why verify the webhook signature on the raw body?</summary>
+The HMAC is computed over the exact bytes the provider sent. Parsing the JSON and serialising it again can change spacing or key order, so the check would fail on genuine requests or, worse, tempt you to switch it off. I also compare in constant time and refuse everything when no secret is configured.
+</details>
+
+<details><summary>Q: How would you add Telegram?</summary>
+Write one class with `fetch_media`, `send_text` and `send_voice` and one webhook route that turns Telegram's update into `Incoming`. Routing, memory, audits, languages and voice are all in the channel-agnostic layer and the Orchestrator, so none of that changes.
+</details>
+
+### Open items carried forward
+- [ ] **Live test on a real phone**, deferred to a later day (Day 15 buffer or Day 20 deploy): needs the Meta developer account, a test number and a tunnel (README → WhatsApp). Everything up to Meta's servers is tested.
+- [ ] The temporary access token lasts 24 hours. For the demo and deploy (Day 20), make a system-user token.
+- [ ] Spoken replies are `.m4a` (WhatsApp shows them as audio files). A real voice-note bubble needs Ogg/Opus: convert when the server voice arrives (Day 20).
+- [ ] The phone number is the `worker_id` in SQLite. Hash or encrypt it during hardening (Day 21, PII).
+- [ ] Per-worker locks and per-thread SQLite connections (Day 21). The `Seen` set is in memory, so a restart forgets it (fine while Meta's retries are minutes apart).
+- [ ] The worker's **state** at onboarding is still fixed to Karnataka, the only ladder written so far. Ask for it once a second state's ladder exists.
+
+---
+
 <!-- Template for the next days:
 
 ## Day N — <title> (<date>)

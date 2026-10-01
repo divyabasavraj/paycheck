@@ -8,7 +8,7 @@ import re
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
 from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, computed_field, model_validator
@@ -176,3 +176,35 @@ class Payout(PayoutStatement):
     """A payout statement attributed to a specific worker."""
 
     worker_id: str
+
+
+class RateRules(BaseModel):
+    """A platform's per-order pay rules. Missing field = rule unknown = the Auditor skips that check."""
+
+    min_per_order: Money | None = None
+    per_km: Money | None = None
+    paid_km: Literal["drop", "pickup_and_drop"] = "drop"
+    long_distance_km: Km | None = None  # drops longer than this earn long_distance_pay
+    long_distance_pay: Money | None = None
+    free_wait_minutes: int | None = Field(default=None, ge=0)
+    wait_pay_per_minute: Money | None = None
+
+    @property
+    def has_rules(self) -> bool:
+        return any(getattr(self, f) is not None for f in RateRules.model_fields if f != "paid_km")
+
+
+class RateCard(RateRules):
+    """A platform's pay rules from a date on."""
+
+    platform: Platform
+    effective_from: date
+    source: str = ""
+
+
+class RateCardScreen(RateRules):
+    """What a rate card screen in the worker's own app says. The Evidence agent reads this;
+    code adds the source and, if the screen shows none, the start date."""
+
+    platform: Platform
+    effective_from: date | None = None

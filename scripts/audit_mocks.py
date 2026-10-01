@@ -16,7 +16,7 @@ MOCKS = Path(__file__).resolve().parent.parent / "data" / "mock_screens"
 
 cards = load_rate_cards()
 for screen in json.loads((MOCKS / "manifest.json").read_text()):
-    if screen["kind"] == "unreadable":
+    if screen["kind"] not in ("payout_statement", "order"):  # nothing to audit
         continue
     truth = json.loads((MOCKS / f"{screen['name']}.json").read_text())
     report = (audit_order(Order(**truth), cards) if screen["kind"] == "order"

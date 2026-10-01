@@ -3,7 +3,8 @@
 A chat arrives one message at a time, so anything that spans messages lives here, not in
 the process: the screenshot read waiting for the worker's YES, their language, every audit
 they confirmed, findings queued for the agent that acts on them (Advocate, Collective), and
-the appeals they approved, with the date each was filed so its deadlines can be tracked.
+the appeals they approved, with the date each was filed so its deadlines can be tracked, and
+the rate cards they sent from their own app (Day 10).
 
 SQLite because it's one file, needs no server, and survives a restart. Stored objects are
 the same Pydantic models the agents use, saved as JSON, so nothing is re-parsed by hand.
@@ -18,7 +19,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from paycheck.advocate import Appeal
-from paycheck.auditor import AuditReport, Finding
+from paycheck.auditor import AuditReport, Finding, RateCard
 from paycheck.evidence import EvidenceResult
 
 DEFAULT_DB = Path(__file__).resolve().parents[2] / "data" / "paycheck.db"
@@ -55,6 +56,13 @@ CREATE TABLE IF NOT EXISTS appeals (
     status TEXT NOT NULL,  -- draft (waiting for SEND), filed, discarded
     appeal TEXT NOT NULL,
     filed_on TEXT  -- starts the deadline clocks
+);
+CREATE TABLE IF NOT EXISTS rate_cards (
+    worker_id TEXT NOT NULL,
+    platform TEXT NOT NULL,
+    effective_from TEXT NOT NULL,
+    card TEXT NOT NULL,  -- RateCard JSON, source included
+    PRIMARY KEY (worker_id, platform, effective_from)  -- the same card sent again replaces itself
 );
 """
 
@@ -156,6 +164,19 @@ class Memory:
     def set_queue_status(self, audit_id: int, route: Route, status: str) -> None:
         with self.db:
             self.db.execute("UPDATE queue SET status = ? WHERE audit_id = ? AND route = ?", (status, audit_id, route))
+
+    # --- Rate cards from the worker's own app ---
+
+    def save_rate_card(self, worker_id: str, card: RateCard) -> None:
+        with self.db:
+            self._worker(worker_id)
+            self.db.execute("INSERT OR REPLACE INTO rate_cards (worker_id, platform, effective_from, card) "
+                            "VALUES (?, ?, ?, ?)",
+                            (worker_id, card.platform.value, card.effective_from.isoformat(), card.model_dump_json()))
+
+    def rate_cards(self, worker_id: str) -> list[RateCard]:
+        rows = self.db.execute("SELECT card FROM rate_cards WHERE worker_id = ? ORDER BY effective_from", (worker_id,))
+        return [RateCard.model_validate_json(card) for (card,) in rows]
 
     # --- Appeals: a draft waits for SEND; filed ones have deadlines ---
 

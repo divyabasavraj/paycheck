@@ -35,6 +35,11 @@
     "planted_issue": "9.2 km drop with no long-distance return pay (depends on rate card — Auditor decides on Day 4)."
   },
   {
+    "name": "swiggy_rate_card",
+    "kind": "rate_card",
+    "planted_issue": "None: a rate card, not a payout. With it, swiggy_order_wait_unpaid is owed ₹33 (22 min × ₹1.50) instead of ₹17 under the illustrative card."
+  },
+  {
     "name": "swiggy_weekly_blurry",
     "kind": "unreadable",
     "planted_issue": "Too blurry to read reliably — agent should ask for a clearer photo."

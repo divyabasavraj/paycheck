@@ -8,7 +8,7 @@ Built for the Nebius x NVIDIA Global AI Hackathon (Best Apps and Agents). It run
 | Agent | Job |
 |---|---|
 | Orchestrator | Routes messages and keeps per-worker memory |
-| Evidence | Screenshot → structured payout data (Nemotron VL). Voice notes → text (Whisper) |
+| Evidence | Screenshot (payout, order or the app's rate card) → structured data (Nemotron VL). Voice notes → text (Whisper) |
 | Auditor | Deterministic pay math, expected vs actual (no LLM arithmetic) |
 | Rights Researcher | Rate cards, incentive terms, gig-worker laws, grievance channels (web search, every fact quoted) |
 | Advocate | Complaint drafts up the Karnataka ladder (in-app → IDRC → Welfare Board) with deadlines tracked. The worker approves every one |
@@ -55,7 +55,9 @@ The fixes: a sharpness check before the model (blurry mock scores 42, sharp ones
 - **rule_violation**: paid less than the rules say (bonus not paid, unexplained deduction, totals that don't add up, below minimum, unpaid waiting, distance underpaid). Goes to the Advocate for an appeal.
 - **rule_change**: paid correctly, but the rate card got worse (e.g. Blinkit minimum ₹25 → ₹15 = ₹960 less over 96 orders). Goes to Collective Insights, since one worker can't appeal a rate card.
 
-The rate cards are illustrative until real ones are sourced (the Rights Researcher finds candidates; a person approves them). A rule a card doesn't state is skipped, not guessed. `uv run python scripts/audit_mocks.py` shows the findings for every mock screen.
+The rate cards are illustrative until real ones are sourced (the Rights Researcher finds candidates; a person approves them). A rule a card doesn't state is skipped, not guessed.
+
+**The worker's own rate card wins.** A worker can send a screenshot of the rate card screen in their app. The Evidence agent reads it, the worker confirms it with YES, and from then on that worker's pay on that platform is checked against it. The source is set by code ("Swiggy app rate card screen, sent by the worker on 1 Oct 2026"), never by the model. A worker's card replaces the built-in ones for that platform instead of being mixed with them, so an illustrative ₹25 next to the app's real ₹20 never looks like a rate cut. If the screen shows no start date, the card applies from the day it was sent, and the worker is told. `uv run python scripts/audit_mocks.py` shows the findings for every mock screen.
 
 ## The Explainer
 `src/paycheck/explainer.py` turns the Auditor's findings into a short message in the worker's language (Nemotron text model). The model gets the numbers; it never makes them. Before the worker sees the reply, code checks that every ₹ amount in it appears in the audit and that the amount owed is mentioned. If either check fails, or the model is down, the worker gets a fixed template built from the same findings.
@@ -100,6 +102,22 @@ Everything PayCheck says comes in **Hindi, Bengali or Kannada** as well as Engli
 - **Spoken replies** use the Mac's own voices (Lekha, Piya, Soumya) for the demo. The complaint itself isn't read aloud. On a server without voices the worker still gets the text.
 
 Try it: `uv run python scripts/chat.py --fresh`, then `/truth swiggy_weekly_missing_bonus`, `/speak हाँ, सही है`, `/speak शिकायत लिखो`, `/speak भेजो`. Or type `ಕನ್ನಡ`, `বাংলা`, or any Hindi sentence.
+
+## WhatsApp
+`src/paycheck/whatsapp.py` connects PayCheck to the **WhatsApp Cloud API**. Workers send screenshots, voice notes and replies to a WhatsApp number and get the reports, drafts and deadlines back there, plus a voice note when they spoke. `src/paycheck/channel.py` is the part every chat app shares (download media, ask the Orchestrator, split long replies, speak), so another channel is one small class.
+
+- The webhook (`POST /whatsapp`) **checks Meta's signature** on every call (`WHATSAPP_APP_SECRET`) and refuses anything unsigned. Without the secret configured it accepts nothing.
+- It answers Meta at once and does the work in the background, because reading a screenshot takes longer than Meta waits. **Redelivered messages are dropped by id**, so a retried YES or SEND never counts twice.
+- A screenshot shared as a file is treated as a photo. Stickers, locations and other types get the help text. Read receipts are ignored.
+- If a download or the Orchestrator fails, the worker still gets a "please try again" in their language.
+
+Set up the free test number (about 15 minutes, needs a Meta developer account):
+1. [developers.facebook.com](https://developers.facebook.com) → **Create app** → choose the WhatsApp / business use case → add **WhatsApp**.
+2. **WhatsApp → API Setup**: copy the temporary access token (it lasts 24 hours; a system-user token lasts longer) and the test **Phone number ID** into `WHATSAPP_TOKEN` and `WHATSAPP_PHONE_NUMBER_ID`. Add your own phone as a recipient (up to 5).
+3. **App settings → Basic**: copy the **App secret** into `WHATSAPP_APP_SECRET`. Choose any string for `WHATSAPP_VERIFY_TOKEN`.
+4. Start the server and a tunnel: `uv run uvicorn paycheck.main:app --port 8000` and `cloudflared tunnel --url http://localhost:8000` (or ngrok).
+5. **WhatsApp → Configuration → Webhook**: callback URL `https://<tunnel>/whatsapp`, the same verify token, then subscribe to the **messages** field.
+6. Send "hi" to the test number from your phone.
 
 ## Principles
 - The LLM never does pay math. All arithmetic lives in the deterministic Auditor.

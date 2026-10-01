@@ -1,59 +1,67 @@
 {
   "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
   "endpoint": "https://integrate.api.nvidia.com/v1",
-  "accuracy": 97.6470588235294,
+  "accuracy": 96.73913043478261,
   "refused_unreadable": true,
-  "avg_seconds": 31.131163697750026,
+  "avg_seconds": 27.94653997211107,
   "screens": [
     {
       "name": "swiggy_weekly_missing_bonus",
-      "seconds": 47.78231562500014,
+      "seconds": 22.166027207999832,
       "checked": 15,
       "mistakes": [
-        "incentives[0].paid_amount: got 600.00, expected 0.00"
+        "incentives[0].paid_amount: got 600.0, expected 0.00"
       ]
     },
     {
       "name": "zomato_weekly_unexplained_deduction",
-      "seconds": 34.09105512499991,
+      "seconds": 19.429285707999952,
       "checked": 14,
       "mistakes": []
     },
     {
       "name": "blinkit_weekly_rate_cut",
-      "seconds": 48.6553113330001,
+      "seconds": 56.74257445800049,
       "checked": 8,
-      "mistakes": []
+      "mistakes": [
+        "deductions: 1 items, expected 0"
+      ]
     },
     {
       "name": "zepto_weekly_clean",
-      "seconds": 37.01838020800005,
+      "seconds": 55.000474583999676,
       "checked": 15,
       "mistakes": [
-        "deductions[0].type: got penalty, expected other"
+        "order_earnings: got 120.0, expected 3064.00"
       ]
     },
     {
       "name": "instamart_weekly_net_mismatch",
-      "seconds": 19.93114804200013,
+      "seconds": 21.895430499999748,
       "checked": 11,
       "mistakes": []
     },
     {
       "name": "swiggy_order_wait_unpaid",
-      "seconds": 34.004064874999585,
+      "seconds": 15.078485666000233,
       "checked": 11,
       "mistakes": []
     },
     {
       "name": "zomato_order_long_distance",
-      "seconds": 27.548495791000278,
+      "seconds": 30.282672166999873,
       "checked": 11,
       "mistakes": []
     },
     {
+      "name": "swiggy_rate_card",
+      "seconds": 30.90454141600003,
+      "checked": 7,
+      "mistakes": []
+    },
+    {
       "name": "swiggy_weekly_blurry",
-      "seconds": 0.018538583000008657,
+      "seconds": 0.019368041999769048,
       "refused": true,
       "error": null
     }

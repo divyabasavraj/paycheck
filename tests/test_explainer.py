@@ -11,7 +11,7 @@ from paycheck.schemas import Order, PayoutStatement
 
 MOCKS = Path(__file__).resolve().parent.parent / "data" / "mock_screens"
 CARDS = load_rate_cards()
-READABLE = [s["name"] for s in json.loads((MOCKS / "manifest.json").read_text()) if s["kind"] != "unreadable"]
+READABLE = [s["name"] for s in json.loads((MOCKS / "manifest.json").read_text()) if s["kind"] in ("payout_statement", "order")]
 
 
 def report(name: str):

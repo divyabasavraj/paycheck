@@ -7,6 +7,7 @@ Run: uv run python scripts/chat.py                    # memory in data/paycheck.
 Type a message, or send a screenshot with:
   /image data/mock_screens/swiggy_weekly_missing_bonus.png    (live vision read)
   /truth swiggy_weekly_missing_bonus                          (mock ground truth, no vision call)
+  /truth swiggy_rate_card                                     (the app's rate card, Day 10)
 
 Voice (Day 9). Replies to a voice note are spoken with the Mac's voices (--mute to skip):
   /voice path/to/note.ogg                  send a recorded voice note (live Whisper)
@@ -15,15 +16,16 @@ Voice (Day 9). Replies to a voice note are spoken with the Mac's voices (--mute 
 
 import argparse
 import json
+from datetime import date
 import subprocess
 import tempfile
 from pathlib import Path
 
-from paycheck.evidence import EvidenceResult, ScreenType
+from paycheck.evidence import EvidenceResult, ScreenType, rate_card_result
 from paycheck.i18n import script_language
 from paycheck.memory import DEFAULT_DB, Memory
 from paycheck.orchestrator import Message, Orchestrator
-from paycheck.schemas import Order, PayoutStatement
+from paycheck.schemas import Order, PayoutStatement, RateCardScreen
 from paycheck.voice import speak
 
 MOCKS = Path(__file__).resolve().parent.parent / "data" / "mock_screens"
@@ -42,6 +44,8 @@ def read_screen(image: bytes, mime: str) -> EvidenceResult:
         data = json.loads((MOCKS / f"{truths[image]}.json").read_text())
         if "order_id" in data:
             return EvidenceResult(screen_type=ScreenType.ORDER, order=Order(**data))
+        if "effective_from" in data:
+            return rate_card_result(RateCardScreen(**data), date.today())
         return EvidenceResult(screen_type=ScreenType.PAYOUT_STATEMENT, statement=PayoutStatement(**data))
     return default_bot.read_screen(image, mime)
 

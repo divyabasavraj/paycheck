@@ -1,0 +1,9 @@
+{
+  "platform": "swiggy",
+  "effective_from": "2026-09-01",
+  "min_per_order": "25.00",
+  "per_km": "5.00",
+  "paid_km": "pickup_and_drop",
+  "free_wait_minutes": 5,
+  "wait_pay_per_minute": "1.50"
+}

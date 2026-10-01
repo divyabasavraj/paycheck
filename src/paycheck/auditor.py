@@ -7,7 +7,8 @@ each one of two kinds:
 - rule_change: paid correctly, but the rules got worse. Goes to Collective Insights, because
   one worker can't appeal a rate card, but many workers' numbers can show its effect.
 
-Rules come from rate cards (data/rate_cards.json). A rule a card doesn't state is skipped,
+Rules come from rate cards: the illustrative ones in data/rate_cards.json, replaced per platform
+by any rate card screen the worker sent from their own app and confirmed (Day 10). A rule a card doesn't state is skipped,
 never guessed. Checks that need no rate card (bonus paid, deductions explained, totals add up)
 run for every platform.
 """
@@ -22,7 +23,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, computed_field
 
 from paycheck.evidence import EvidenceResult, _day, rupees
-from paycheck.schemas import Km, Money, Order, PayoutStatement, Platform
+from paycheck.schemas import Order, PayoutStatement, Platform, RateCard
 
 RATE_CARDS = Path(__file__).resolve().parents[2] / "data" / "rate_cards.json"
 # Platforms round per order, so a gap smaller than this is noise, not underpayment.
@@ -44,21 +45,6 @@ class FindingKind(StrEnum):
     WAIT_UNPAID = "wait_unpaid"
     DISTANCE_UNDERPAID = "distance_underpaid"
     RATE_CUT = "rate_cut"  # the only rule_change kind so far
-
-
-class RateCard(BaseModel):
-    """A platform's pay rules from a date on. Missing field = rule unknown = check skipped."""
-
-    platform: Platform
-    effective_from: date
-    min_per_order: Money | None = None
-    per_km: Money | None = None
-    paid_km: Literal["drop", "pickup_and_drop"] = "drop"
-    long_distance_km: Km | None = None  # drops longer than this earn long_distance_pay
-    long_distance_pay: Money | None = None
-    free_wait_minutes: int | None = Field(default=None, ge=0)
-    wait_pay_per_minute: Money | None = None
-    source: str = ""
 
 
 class Finding(BaseModel):
@@ -98,6 +84,15 @@ def load_rate_cards(path: Path = RATE_CARDS) -> list[RateCard]:
     return [RateCard(**card) for card in json.loads(path.read_text())["cards"]]
 
 
+def with_worker_cards(cards: list[RateCard], own: list[RateCard]) -> list[RateCard]:
+    """A worker's own confirmed cards replace the built-in ones for that platform.
+
+    Not merged: a rate change is only measured between two cards of the same source, so an
+    illustrative ₹25 next to the app's real ₹20 never shows up as a "rate cut"."""
+    mine = {c.platform for c in own}
+    return [c for c in cards if c.platform not in mine] + own
+
+
 def audit(result: EvidenceResult, cards: list[RateCard] | None = None) -> AuditReport:
     """Audit a confirmed Evidence result."""
     cards = load_rate_cards() if cards is None else cards
@@ -131,7 +126,7 @@ def audit_statement(s: PayoutStatement, cards: list[RateCard]) -> AuditReport:
                       "A bonus whose target was met must be paid in full.")
 
     for d in s.deductions:
-        if not d.reason:
+        if not d.reason and d.amount > 0:  # a "None  ₹0.00" row misread as a deduction takes nothing
             violation(FindingKind.UNEXPLAINED_DEDUCTION, d.amount,
                       f"{rupees(d.amount)} deducted as '{d.label or d.type.value}' with no reason given.",
                       "Every deduction must state its reason.")
