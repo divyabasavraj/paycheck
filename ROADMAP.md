@@ -7,6 +7,11 @@ Nebius x NVIDIA Global AI Hackathon · Track: Best Apps and Agents
 
 Rule: one day per session. Finish the day, tick it, stop. Continue only when told.
 
+**Not a hackathon entry any more (decided 2026-10-03).** PayCheck continues as a personal/portfolio project: no Nebius requirement, no Devpost submission. Dev and demo stay on NVIDIA build (any OpenAI-compatible provider works via `.env`).
+
+**Compressed plan: finish by Oct 10, about two days per session.**
+Oct 4: Days 13 + 14 (done Oct 5, a day late) · Oct 5: Days 16 + 17 · Oct 6: Days 18 + 19 · Oct 7: Day 20 (deploy + phone tests) · Oct 8: Days 21 + 22 · Oct 9: Day 23 (demo video) · Oct 10: Day 24 (portfolio write-up, final review). Day 15 is folded into the others; Day 25 isn't needed.
+
 ## Week 1 — Foundation: screenshot in → underpayment out
 - [x] **Day 1** — Repo setup (Python/FastAPI, git, MIT license, README stub, .env). Verify Nebius Token Factory + Nemotron model IDs with a "hello" call. Define data schemas (Order, Payout, Deduction, Incentive).
   - ✅ Hello call works (via NVIDIA build API for now; Nebius switch scheduled Day 20)
@@ -42,9 +47,12 @@ Rule: one day per session. Finish the day, tick it, stop. Continue only when tol
 ## Week 3 — Worker-facing product
 - [x] **Day 11** — **WhatsApp bot** (Meta WhatsApp Cloud API, free test number for dev/demo): send screenshots/voice, receive report, approve appeal. Keep a channel-agnostic message layer.
   - ✅ `channel.py` (any chat app: download media → Orchestrator → split reply → voice note) + `whatsapp.py` (Cloud API: webhook parsing, media fetch, send text/audio) + `/whatsapp` webhook in `main.py`: Meta signature checked on every call, answers at once and works in the background, redeliveries dropped by message id, "try again" in the worker's language on any failure. Tested against a mocked Graph API and a real local server. 457 tests. **Live test on a real phone still needs the Meta developer account** (README → WhatsApp).
-- [ ] **Day 12** — GPS shift-logger PWA (worker's own trips, consent screen).
-- [ ] **Day 13** — Auditor uses GPS distance vs paid distance + waiting time.
-- [ ] **Day 14** — **Coach agent**: net ₹/hour after fuel, by slot & zone. **Social-security day counter** (90 days one aggregator / 120 across all) + e-Shram registration nudge.
+- [x] **Day 12** — GPS shift-logger PWA (worker's own trips, consent screen).
+  - ✅ `/shift` PWA (Hindi, Bengali, Kannada, English): consent screen first, then the rider taps accepted → at restaurant → picked up → delivered per order while GPS logs. Offline queue, service worker, screen kept awake. `gps.py` turns the taps and points into **pickup km, drop km and waiting minutes** per order, erring low (accuracy filter, jump filter, jitter floor, holes flagged as incomplete, minutes rounded down). `shift.py` API: private link from the bot (**TRIPS**, secret in the #fragment, only its hash stored), server refuses GPS without consent, "Stop sharing" deletes everything. 495 tests. **Not yet tried on a real phone** (needs the https tunnel, same as WhatsApp).
+- [x] **Day 13** — Auditor uses GPS distance vs paid distance + waiting time.
+  - ✅ (done Oct 5) `match_trip`: order number, else a unique trip delivered within 5 min. New findings **km_undercounted** and **wait_undercounted**, from complete legs only, beyond a margin for route differences (0.5 km and 10%) and tapping (2 min). They claim only what the GPS adds on top of the screen's own shortfall, never twice. Confirmed orders are now stored (the Coach needs their pay). 512 tests.
+- [x] **Day 14** — **Coach agent**: net ₹/hour after fuel, by slot & zone. **Social-security day counter** (90 days one aggregator / 120 across all) + e-Shram registration nudge.
+  - ✅ (done Oct 5) `coach.py`: **EARNINGS** → net ₹/hour after fuel (`FUEL_COST_PER_KM`, ₹2.50) by time slot and pickup area (`data/zones/bengaluru.json`). Each order counts the time since the previous delivery. Orders without a pay screenshot are counted, not guessed. **DAYS** → days per app this financial year vs 90/120, sourced rules in `data/social_security.json`, e-Shram nudge (eshram.gov.in, 14434). All replies in Hindi, Bengali and Kannada. 555 tests.
 - [ ] **Day 15** — Buffer / bug fixes / polish bot UX.
 
 ## Week 4 — Collective power + dashboard
@@ -52,17 +60,17 @@ Rule: one day per session. Finish the day, tick it, stop. Continue only when tol
 - [ ] **Day 17** — **Collective Insights agent**: anonymized aggregation, pattern detection; turns `rule_change` findings into zone-level evidence (e.g. "₹/hour down 18% since rate change").
 - [ ] **Day 18** — Next.js dashboard: worker view (audits, appeals).
 - [ ] **Day 19** — Dashboard: collective map + live "agents thinking" view for the demo.
-- [ ] **Day 20** — **Switch LLM calls from NVIDIA build (dev) to Nebius Token Factory — REQUIRED by hackathon rules** (card + promo credits). Deploy (backend + dashboard), secrets, smoke test on real phone.
+- [ ] **Day 20** — Deploy (backend + dashboard), secrets, smoke test on a real phone (WhatsApp live test + GPS shift logger).
 
 ## Week 5 — Ship
 - [ ] **Day 21** — Hardening: error states, privacy (PII redaction), rate limits.
 - [ ] **Day 22** — README, architecture diagram, setup guide, license check.
 - [ ] **Day 23** — Demo script + record 3-min video. Story: Hindi-speaking migrant rider in **Bengaluru**, Swiggy + Blinkit, escalates via Karnataka IDRC.
-- [ ] **Day 24** — Devpost write-up, screenshots, final review, **submit**.
-- [ ] **Day 25** — Reserve buffer day (before Oct 30).
+- [ ] **Day 24** — Portfolio write-up (README story, screenshots), final review. ~~Devpost submit~~ (no longer entering).
+- [ ] **Day 25** — ~~Reserve buffer day~~ not needed.
 
 ## Needed from team
-- Nebius Token Factory account (needs a card; redeem `NEBIUS-DEVPOST-GLOBAL26` + Builders Program credits) — **by Day 20 at latest**. Dev currently uses NVIDIA build.nvidia.com free key.
+- ~~Nebius Token Factory account~~ Not needed: no longer entering the hackathon. Staying on the NVIDIA build.nvidia.com free key.
 - ~~Tavily API key (by Day 7)~~ Not needed: Day 7 uses DuckDuckGo + Jina Reader (no key). Tavily stays optional
 - Meta developer account + WhatsApp Cloud API test number (by Day 11). Business verification is only needed later, for going live beyond test recipients
 - 2–3 real payout screenshots, blurred (by Day 2) — optional but strong

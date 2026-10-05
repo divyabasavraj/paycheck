@@ -1,0 +1,27 @@
+{
+  "_note": "Gig-worker social security eligibility under the Code on Social Security, 2020 and the Social Security (Central) Rules, 2026 (notified 8 May 2026). Checked 2026-10-04/05. The Coach counts days from what the worker logged; the platform's own record is what the scheme uses.",
+  "one_app_days": 90,
+  "all_apps_days": 120,
+  "year_starts": "04-01",
+  "rules": [
+    "A gig or platform worker qualifies with at least 90 days with one aggregator in a financial year, or at least 120 days across more than one aggregator.",
+    "A day counts if the worker earned any income from the aggregator that day, whatever the amount.",
+    "Working for three aggregators on one calendar day counts as three days."
+  ],
+  "eshram": {
+    "url": "https://eshram.gov.in",
+    "helpline": "14434",
+    "hours": "Monday to Saturday, 8am to 8pm",
+    "facts": [
+      "Registration gives a Universal Account Number (UAN) used for social security schemes.",
+      "Workers aged 16 and over register with Aadhaar.",
+      "The helpline answers in Hindi, English, Tamil, Bengali, Kannada, Malayalam, Marathi, Odia, Telugu and Assamese."
+    ]
+  },
+  "sources": [
+    "https://www.medianama.com/2026/05/223-social-security-central-rules-2026-gig-workers-90-days-work/",
+    "https://www.thestatesman.com/business/gig-workers-with-90-day-employment-to-be-under-new-labour-codes-1503534478.html",
+    "https://labour.gov.in/sites/default/files/pib2055512.pdf",
+    "https://www.outlookbusiness.com/news/social-security-benefits-centre-asks-platform-aggregators-to-register-workers-on-e-shram-portal"
+  ]
+}

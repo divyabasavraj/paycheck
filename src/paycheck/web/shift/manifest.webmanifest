@@ -1,0 +1,15 @@
+{
+  "name": "PayCheck Shift",
+  "short_name": "PayCheck",
+  "description": "Log your own delivery trips: km ridden and minutes waited, per order.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f6f7f4",
+  "theme_color": "#14532d",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}

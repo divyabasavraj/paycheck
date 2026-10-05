@@ -1,4 +1,4 @@
-"""The PayCheck server: a health check and the WhatsApp webhook.
+"""The PayCheck server: a health check, the WhatsApp webhook and the shift logger (/shift).
 
 Run: uv run uvicorn paycheck.main:app --port 8000
 """
@@ -10,6 +10,7 @@ from functools import cache
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 
+from paycheck import shift
 from paycheck.channel import Seen, respond
 from paycheck.config import settings
 from paycheck.memory import Memory
@@ -19,6 +20,8 @@ from paycheck.whatsapp import WhatsApp, parse_webhook, verify_signature
 logging.basicConfig(level=logging.INFO)
 app = FastAPI(title="PayCheck", description="AI union rep for gig workers")
 seen = Seen()
+app.include_router(shift.router)
+app.mount("/shift", shift.app, name="shift")
 
 
 @cache

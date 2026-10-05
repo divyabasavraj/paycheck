@@ -11,6 +11,11 @@ Rules come from rate cards: the illustrative ones in data/rate_cards.json, repla
 by any rate card screen the worker sent from their own app and confirmed (Day 10). A rule a card doesn't state is skipped,
 never guessed. Checks that need no rate card (bonus paid, deductions explained, totals add up)
 run for every platform.
+
+Day 13: an order screen can also be checked against the worker's own record of that order from
+the shift logger (gps.py). The screen says how many km and minutes the platform counted; the
+phone says how many the worker rode and waited. Only GPS legs tracked end to end count as
+evidence, and the GPS numbers already err low.
 """
 
 import json
@@ -23,6 +28,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, computed_field
 
 from paycheck.evidence import EvidenceResult, _day, rupees
+from paycheck.gps import Trip
 from paycheck.schemas import Order, PayoutStatement, Platform, RateCard
 
 RATE_CARDS = Path(__file__).resolve().parents[2] / "data" / "rate_cards.json"
@@ -30,6 +36,14 @@ RATE_CARDS = Path(__file__).resolve().parents[2] / "data" / "rate_cards.json"
 TOLERANCE = Decimal("1.00")
 # A rate change is news for this long; after that it's just the rate.
 RULE_CHANGE_WINDOW = timedelta(days=90)
+# Platforms pay for a map route; the rider's own route can be a little longer for good reasons
+# (one-way streets, a blocked road). Only a gap beyond both of these is the platform's undercount.
+GPS_KM_MARGIN = Decimal("0.10")  # 10% of the km the screen counts
+GPS_MIN_EXTRA_KM = Decimal("0.5")
+GPS_WAIT_MARGIN = 2  # minutes: the taps are by hand
+# An order screen without the worker's order number matches a logged trip only if exactly one
+# trip on that platform was delivered this close to the screen's time.
+MATCH_WINDOW = timedelta(minutes=5)
 
 
 class FindingCategory(StrEnum):
@@ -44,6 +58,8 @@ class FindingKind(StrEnum):
     BELOW_MINIMUM_PAY = "below_minimum_pay"
     WAIT_UNPAID = "wait_unpaid"
     DISTANCE_UNDERPAID = "distance_underpaid"
+    KM_UNDERCOUNTED = "km_undercounted"  # the phone logged more km than the platform paid for
+    WAIT_UNDERCOUNTED = "wait_undercounted"  # the phone logged a longer wait than the platform paid for
     RATE_CUT = "rate_cut"  # the only rule_change kind so far
 
 
@@ -93,14 +109,30 @@ def with_worker_cards(cards: list[RateCard], own: list[RateCard]) -> list[RateCa
     return [c for c in cards if c.platform not in mine] + own
 
 
-def audit(result: EvidenceResult, cards: list[RateCard] | None = None) -> AuditReport:
-    """Audit a confirmed Evidence result."""
+def audit(result: EvidenceResult, cards: list[RateCard] | None = None, trips: list[Trip] | None = None) -> AuditReport:
+    """Audit a confirmed Evidence result. `trips` are the worker's logged trips, if any."""
     cards = load_rate_cards() if cards is None else cards
     if result.statement:
         return audit_statement(result.statement, cards)
     if result.order:
-        return audit_order(result.order, cards)
+        return audit_order(result.order, cards, match_trip(result.order, trips or []))
     raise ValueError("Nothing to audit: the screenshot wasn't read.")
+
+
+def match_trip(o: Order, trips: list[Trip]) -> Trip | None:
+    """The logged trip that is this order: by order number if the worker typed it, else by time.
+
+    A wrong match would claim money for another order's ride, so time alone must be unambiguous."""
+    done = [t for t in trips if t.status == "delivered" and t.platform in (None, o.platform)]
+    if same := [t for t in done if t.order_ref and _ref(t.order_ref) == _ref(o.order_id)]:
+        return same[-1]
+    near = [t for t in done if not t.order_ref and t.delivered_at is not None
+            and abs(t.delivered_at - o.completed_at) <= MATCH_WINDOW]
+    return near[0] if len(near) == 1 else None
+
+
+def _ref(order_id: str) -> str:
+    return order_id.strip().lstrip("#").strip().lower()
 
 
 def audit_statement(s: PayoutStatement, cards: list[RateCard]) -> AuditReport:
@@ -150,7 +182,7 @@ def audit_statement(s: PayoutStatement, cards: list[RateCard]) -> AuditReport:
     return report
 
 
-def audit_order(o: Order, cards: list[RateCard]) -> AuditReport:
+def audit_order(o: Order, cards: list[RateCard], trip: Trip | None = None) -> AuditReport:
     report = AuditReport(platform=o.platform, subject=f"order {o.order_id}", issued_on=o.completed_at.date())
     violation = _adder(report, FindingCategory.RULE_VIOLATION)
     card, previous = _cards_for(cards, o.platform, o.completed_at.date())
@@ -163,33 +195,96 @@ def audit_order(o: Order, cards: list[RateCard]) -> AuditReport:
                   f"Base pay was {rupees(o.base_pay)}.",
                   _cite(card, f"minimum {rupees(card.min_per_order)} per order"))
 
+    wait_due = None
     if card.free_wait_minutes is not None and card.wait_pay_per_minute is not None and o.wait_minutes is not None:
         paid_minutes = max(o.wait_minutes - card.free_wait_minutes, 0)
-        expected = card.wait_pay_per_minute * paid_minutes
-        if expected - o.wait_pay > TOLERANCE:
-            violation(FindingKind.WAIT_UNPAID, expected - o.wait_pay,
+        wait_due = card.wait_pay_per_minute * paid_minutes
+        if wait_due - o.wait_pay > TOLERANCE:
+            violation(FindingKind.WAIT_UNPAID, wait_due - o.wait_pay,
                       f"Waited {o.wait_minutes} min: {paid_minutes} min beyond the free "
-                      f"{card.free_wait_minutes} should earn {rupees(expected)}, but {rupees(o.wait_pay)} was paid.",
-                      _cite(card, f"{rupees(card.wait_pay_per_minute)}/min after {card.free_wait_minutes} min"))
+                      f"{card.free_wait_minutes} should earn {rupees(wait_due)}, but {rupees(o.wait_pay)} was paid.",
+                      _cite(card, _wait_rule(card)))
 
     km = _paid_km(o, card)
+    km_due = None
     if card.per_km is not None and km is not None:
-        expected = (card.per_km * km).quantize(Decimal("0.01"))
-        why = f"{km} km × {rupees(card.per_km)} = {rupees(expected)}"
-        rule = f"{rupees(card.per_km)} per km ({card.paid_km.replace('_', ' ')})"
-        long_trip = (card.long_distance_km is not None and card.long_distance_pay is not None
-                     and o.drop_distance_km is not None and o.drop_distance_km > card.long_distance_km)
-        if long_trip:
-            expected += card.long_distance_pay
-            why += f", plus {rupees(card.long_distance_pay)} return pay for a drop over {card.long_distance_km} km"
-            rule += f"; {rupees(card.long_distance_pay)} return pay over {card.long_distance_km} km"
-        if expected - o.distance_pay > TOLERANCE:
-            violation(FindingKind.DISTANCE_UNDERPAID, expected - o.distance_pay,
+        km_due, why, rule = _distance_due(card, km, o.drop_distance_km)
+        if km_due - o.distance_pay > TOLERANCE:
+            violation(FindingKind.DISTANCE_UNDERPAID, km_due - o.distance_pay,
                       f"Distance pay should be {why}, but {rupees(o.distance_pay)} was paid.",
                       _cite(card, rule))
 
+    if trip is not None:
+        _gps_checks(report, o, card, trip, km, km_due, wait_due)
     _rate_changes(report, card, previous, o.completed_at.date(), orders=1)
     return report
+
+
+def _distance_due(card: RateCard, km: Decimal, drop_km: Decimal | None) -> tuple[Decimal, str, str]:
+    """What `km` paid km should earn on this card, how it adds up, and the rule."""
+    due = (card.per_km * km).quantize(Decimal("0.01"))
+    why = f"{km} km × {rupees(card.per_km)} = {rupees(due)}"
+    rule = f"{rupees(card.per_km)} per km ({card.paid_km.replace('_', ' ')})"
+    if (card.long_distance_km is not None and card.long_distance_pay is not None
+            and drop_km is not None and drop_km > card.long_distance_km):
+        due += card.long_distance_pay
+        why += f", plus {rupees(card.long_distance_pay)} return pay for a drop over {card.long_distance_km} km"
+        rule += f"; {rupees(card.long_distance_pay)} return pay over {card.long_distance_km} km"
+    return due, why, rule
+
+
+def _wait_rule(card: RateCard) -> str:
+    return f"{rupees(card.wait_pay_per_minute)}/min after {card.free_wait_minutes} min"
+
+
+def _gps_checks(report: AuditReport, o: Order, card: RateCard, trip: Trip,
+                screen_km: Decimal | None, km_due: Decimal | None, wait_due: Decimal | None) -> None:
+    """The worker's own trip against what the screen counted.
+
+    Each claim is only what the GPS adds on top of the screen's own numbers: if the screen
+    already shows a shortfall, that finding asks for it and this one asks for the rest, never both."""
+    violation = _adder(report, FindingCategory.RULE_VIOLATION)
+    logged = "Your phone's log of this order"
+
+    gps_km = _gps_paid_km(trip, card)
+    if gps_km is None:
+        if trip.drop is not None:
+            report.notes.append("Your phone's GPS had gaps on this order, so its km weren't used as evidence.")
+    elif card.per_km is not None:
+        extra = gps_km - (screen_km or Decimal("0"))
+        if screen_km is None or extra > max(GPS_MIN_EXTRA_KM, screen_km * GPS_KM_MARGIN):
+            gps_drop = trip.drop.km if trip.drop else None
+            due, why, rule = _distance_due(card, gps_km, gps_drop)
+            owed = due - max(o.distance_pay, km_due or Decimal("0"))
+            if owed > TOLERANCE:
+                counted = f"the screen counts {screen_km} km" if screen_km is not None else "the screen shows no km"
+                violation(FindingKind.KM_UNDERCOUNTED, owed,
+                          f"{logged} shows at least {gps_km} km of riding, but {counted}. "
+                          f"The km you rode should earn {why}; {rupees(owed)} of that wasn't paid.",
+                          _cite(card, rule))
+        else:
+            report.notes.append(f"Your phone's km ({gps_km} km) agree with the screen's.")
+
+    if trip.wait_minutes is not None and card.free_wait_minutes is not None and card.wait_pay_per_minute is not None:
+        if o.wait_minutes is None or trip.wait_minutes - o.wait_minutes >= GPS_WAIT_MARGIN:
+            paid_minutes = max(trip.wait_minutes - card.free_wait_minutes, 0)
+            due = card.wait_pay_per_minute * paid_minutes
+            owed = due - max(o.wait_pay, wait_due or Decimal("0"))
+            if owed > TOLERANCE:
+                counted = f"the screen counts {o.wait_minutes} min" if o.wait_minutes is not None else "the screen shows no wait"
+                violation(FindingKind.WAIT_UNDERCOUNTED, owed,
+                          f"{logged} shows you waited {trip.wait_minutes} min at the restaurant, but {counted}. "
+                          f"{paid_minutes} min beyond the free {card.free_wait_minutes} min should earn "
+                          f"{rupees(due)}; {rupees(owed)} of that wasn't paid.",
+                          _cite(card, _wait_rule(card)))
+
+
+def _gps_paid_km(trip: Trip, card: RateCard) -> Decimal | None:
+    """The km the card pays for, from legs tracked end to end only."""
+    legs = [trip.drop] if card.paid_km == "drop" else [trip.pickup, trip.drop]
+    if any(leg is None or not leg.complete or leg.km is None for leg in legs):
+        return None
+    return sum((leg.km for leg in legs), Decimal("0"))
 
 
 # Rate card fields a worker loses from: name, whether lower is worse, how to show a value.

@@ -1264,6 +1264,173 @@ Write one class with `fetch_media`, `send_text` and `send_voice` and one webhook
 
 ---
 
+## Day 12 — GPS shift logger (2026-10-03)
+
+### What changed (files)
+- `src/paycheck/gps.py` (new): `Point`, `Event`, `Leg`, `Trip`, `Shift` models and the arithmetic: haversine distance, `clean()` (drops inaccurate fixes and jumps), `path()` (adds up distance and ignores jitter), `leg()` (the ride between two taps), and `trips()` / `shifts()` (taps + points → per-order pickup km, drop km, waiting minutes).
+- `src/paycheck/shift.py` (new): the API under `/api/shift` (`me`, `consent`, `sync`, `shifts`, `DELETE data`), Bearer-token auth, and the static web app mounted at `/shift`.
+- `src/paycheck/web/shift/` (new): `index.html`, `app.js` (consent screen, shift and order buttons, GPS watch, offline queue, wake lock, all text in 4 languages), `sw.js` (service worker), `manifest.webmanifest`, `icon.svg`.
+- `memory.py`: tables `shift_links` (hashed secret), `shift_consent`, `gps_points`, `gps_events`, and the methods for them.
+- `orchestrator.py`: new **TRIPS** intent → private link. `i18n.py`: the link reply and a new help line, in Hindi, Bengali and Kannada.
+- `main.py` mounts the router and the app. `config.py` / `.env.example`: `PUBLIC_URL`.
+- `tests/test_gps.py` (16) and `tests/test_shift.py` (20). 459 → 495.
+
+### Commands used
+```bash
+uv run pytest -q tests/test_gps.py tests/test_shift.py
+node --check src/paycheck/web/shift/app.js            # the JS has no test suite; at least it parses
+uv run python demo_server.py demo.db Hindi             # scratch DB, prints a link token
+curl -X POST localhost:8765/api/shift/sync -H "Authorization: Bearer $T" -d '{"points":[]}'   # → 403 before consent
+curl localhost:8765/api/shift/shifts?days=2 -H "Authorization: Bearer $T"                     # → km and wait per order
+uv build --wheel   # checked the web files ship inside the package
+```
+
+### Concepts and decisions explained
+
+**1. Why log the worker's own trips at all**
+Platforms pay per km and per minute of waiting, but the payout screen only shows the platform's own numbers. Until now the Auditor could only check a payout against itself and the rate card. With the rider's own record of where they went, Day 13 can ask a new question: *was I paid for the distance I actually rode, and for the time I actually waited?* That's the "algorithmic wage theft" riders complain about most, and the platform's own screen can never show it.
+
+**2. Taps, not guesswork**
+A GPS track alone doesn't say when an order started or where the restaurant was. Guessing it from stops and speeds would be fragile. So the rider taps four big buttons per order: accepted, at the restaurant, picked up, delivered. Those four times split the track into exactly what an `Order` already has: `pickup_distance_km` (accepted → restaurant), `drop_distance_km` (picked up → delivered) and `wait_minutes` (restaurant → picked up). One tap per stage is cheap for a rider who already taps the same moments in the platform app.
+
+**3. Numbers that err low**
+Phone GPS is noisy, and an inflated claim would lose a complaint and the rider's credibility. So every choice rounds against the rider:
+- fixes with accuracy worse than 50 m are dropped;
+- a fix implying more than 120 km/h is a jump, and dropped;
+- moves under 15 m are jitter (a parked phone "walks" a few metres), so they add nothing;
+- a hole in the track (no fix for 60 s while the position moved more than 200 m) is bridged with a straight line, which is shorter than any road, and the leg is marked `complete: false`;
+- km round **down** to 0.01, and minutes round down.
+
+If PayCheck says "you rode at least 3.38 km", that is defensible. Day 13 should only use complete legs as evidence.
+
+**4. Consent, enforced on the server**
+The consent screen says what is recorded, why, who sees it and how to stop, in the worker's language. But a screen is only a promise, so the server checks it too: `/sync` returns 403 to anyone who hasn't agreed to the **current** consent version. If the text changes, the version goes up and everyone is asked again. Withdrawing deletes every point and tap (`DELETE /api/shift/data`). And the phone, on a 403, throws away whatever it had queued, so nothing logged after consent was withdrawn (say, on another phone) is ever sent.
+
+**5. A link with a secret, instead of a login**
+Riders already talk to PayCheck on WhatsApp, and their phone number is their identity there. A password would be one more thing to forget. So **TRIPS** sends a link holding a random secret (`secrets.token_urlsafe(24)`, 192 bits):
+- The secret sits in the **#fragment** (`/shift/#t=…`). Browsers never send the fragment to the server, so it doesn't land in server logs, proxies or Referer headers. The page reads it, saves it, and removes it from the address bar.
+- The page sends it as `Authorization: Bearer …`.
+- The database stores only its **SHA-256 hash**, so a leaked database opens no one's trips. A fast hash is fine here: unlike a password, the secret is long and random, so there's nothing to brute-force.
+- Sending TRIPS again replaces the hash, which turns the old link off. That covers a lost phone or a link shared by mistake.
+- The bot's voice reply never reads the link aloud.
+
+**6. Offline first, and safe to resend**
+Riders lose signal in basements, lifts and dark stores. The page queues points and taps in `localStorage` and sends them every 20 s, and again when the connection comes back. It drops only what the server confirmed, since more may have been queued while the request was out. Resends are harmless because points are keyed by `(worker, time)` and taps by an id the phone made (`INSERT OR IGNORE`), so the API is **idempotent**. The service worker caches the page network-first: online riders get the newest version, offline riders still get a page. The API is never cached.
+
+**7. A separate SQLite connection for GPS**
+A screenshot read holds the bot's lock for 20–50 s. A GPS upload shouldn't wait behind it, so the shift API has its own `Memory` connection to the same file. SQLite handles two connections to one file safely (file locks). A lock keeps this connection to one thread at a time.
+
+**8. What a web app can't do**
+A browser only gets GPS while the page is visible. When the screen locks, tracking stops. The page asks for a **Screen Wake Lock** during a shift and tells the rider to keep it open. A native Android app with a foreground service would track in the background. The PWA is a deliberate trade: nothing to install from a store, it works on any phone, and it's honest about the gap. Holes in the track are detected and flagged, never silently undercounted.
+
+### Bugs / surprises and how they were fixed
+- **Two of my test expectations were wrong; the code wasn't.** I'd guessed MG Road → Majestic at ~4.3 km as the crow flies. It's 3.8 km. I replaced the guess with a fact that can be checked (1° of longitude on the equator = 111.195 km). The "anchor" test compared against a leg that itself picked up an earlier anchor fix. It now computes the expected distance directly from the fixes it should use.
+- **A midnight flake, caught before it happened.** The API tests logged an order 10 minutes in the past and asked for "today's" shifts. Between 00:00 and 00:10 IST that order is yesterday's. The tests now ask for two days.
+- **No browser here to look at the page.** Chrome isn't installed and the built-in browser can't reach a server started in the shell. So I checked the JS parses (`node --check`), that every key the page uses exists in all four languages with the same placeholders, and I replayed the page's exact API calls with curl against a running server. The page itself still needs a look on a real phone.
+
+### Interview questions
+<details><summary>Q: How do you get reliable distance from noisy phone GPS?</summary>
+Filter, then measure conservatively. Drop fixes whose reported accuracy is poor, drop physically impossible jumps (a speed check), and ignore sub-15 m moves so a parked phone's jitter doesn't add distance. Then sum great-circle (haversine) distances. Where the track has a hole, bridge it with a straight line, which underestimates, and flag the leg as incomplete. For a wage claim, an underestimate you can defend beats an accurate-on-average number that sometimes overclaims.
+</details>
+
+<details><summary>Q: Why put the token in the URL fragment, and why hash it?</summary>
+The fragment never leaves the browser. It isn't sent in the request, so it doesn't end up in access logs, proxies or Referer headers. Hashing means the database holds no usable secrets. SHA-256 without a salt is fine because the token is 192 random bits. Slow, salted hashes (bcrypt, argon2) exist to protect low-entropy passwords from guessing, and there's nothing to guess here.
+</details>
+
+<details><summary>Q: How do you make an offline-capable sync endpoint safe to retry?</summary>
+Give every record a client-side identity (here, a timestamp for points and a UUID for taps), make the server insert idempotent (`INSERT OR IGNORE` on that key), and have the client delete only what the server acknowledged. Then a timeout, a duplicate send or a page reload mid-request can never double-count a tap.
+</details>
+
+<details><summary>Q: Consent is a UI screen. How do you make it real?</summary>
+Enforce it where the data lands: the server stores which consent version each worker agreed to and refuses uploads otherwise. Version the text so a change re-asks everyone. Make withdrawal delete the data, not just hide it, and have the client discard its unsent queue when the server says consent is gone.
+</details>
+
+<details><summary>Q: Why a PWA and not a native app?</summary>
+Reach and speed: one link from WhatsApp, no app store, works on cheap Android phones, and it was buildable in a day. The cost is background tracking: browsers stop GPS when the screen locks. I mitigate with the Wake Lock API and by detecting and flagging gaps. If riders adopt it, a native Android wrapper with a foreground location service is the next step.
+</details>
+
+### Open items carried forward
+- [ ] **Try it on a real phone** (needs the https tunnel, the same one as the WhatsApp live test: Day 15 or 20). Check the consent screen and buttons in Hindi in sunlight, and how long a shift drains the battery.
+- [ ] **Day 13:** match logged trips to payout orders (order number if typed, otherwise time), and compare GPS km and wait with paid km and wait. Use only `complete` legs as evidence.
+- [ ] Batched orders (two orders on one ride) are one-at-a-time for now. The data model already allows overlapping trips. The UI needs a "+ add another order" button.
+- [ ] GPS points are personal data: add a retention limit (e.g., delete raw points after 90 days, keep per-trip totals) during hardening (Day 21).
+- [ ] Native-speaker check of the new Hindi/Bengali/Kannada strings (with the rest, before Day 23).
+
+---
+
+## Days 13–14 — GPS evidence in the Auditor, and the Coach (2026-10-05)
+
+### What changed (files)
+- `src/paycheck/auditor.py`: `match_trip()` (which logged trip is this order), `_gps_checks()` and two new finding kinds, `km_undercounted` and `wait_undercounted`. `audit()` takes the worker's trips. The distance rule moved into `_distance_due()` so the screen check and the GPS check share it.
+- `src/paycheck/gps.py`: each `Trip` now keeps `restaurant`, the fix nearest the "at the restaurant" tap, so the Coach knows the area.
+- `src/paycheck/coach.py` (new): `coach()` → net ₹/hour after fuel by time slot and pickup area. `engagement_days()` → days per app this financial year. `coach_text()` / `days_text()` word them in the worker's language.
+- `data/social_security.json` (new): 90/120 days, how a day counts, e-Shram details, with sources. `data/zones/bengaluru.json` (new): 17 approximate area centres.
+- `memory.py`: an `orders` table. Every confirmed order is stored, because the Coach needs each order's pay. `orchestrator.py`: the audit gets the last day's trips. New **EARNINGS** and **DAYS** intents. `config.py` / `.env.example`: `FUEL_COST_PER_KM`. `i18n.py`: help lines and 21 new lines, in Hindi, Bengali and Kannada.
+- `tests/test_gps_audit.py` (17), `tests/test_coach.py` (22). 495 → 555.
+
+### Commands used
+```bash
+uv run pytest -q tests/test_gps_audit.py tests/test_coach.py
+uv run pytest -q                       # 555 passed
+uvx pyflakes src/paycheck/coach.py ... # no linter in the project; checked for unused imports
+```
+
+### Concepts and decisions explained
+
+**1. Matching a screenshot to a logged trip: be sure, or don't**
+An order screenshot and a GPS trip are two records of the same delivery, made by different systems. If the rider typed the order number into the shift logger, that's an exact match. Otherwise the only link is time: the screen's "completed at" and the "delivered" tap should be within a few minutes. Riders often deliver two orders 10 minutes apart, so time alone can be ambiguous. A wrong match would claim money for another order's ride, so a time match counts only if **exactly one** trip on that platform was delivered within 5 minutes. Two candidates means no match, and the audit runs as before. This is precision over recall: missing a claim costs the rider a few rupees, while a wrong one costs them their credibility.
+
+**2. A margin for honest differences**
+Platforms pay for a map route. A rider may ride a bit further for good reasons: one-way streets, a closed road, a gate at the back of a building. So more GPS km than paid km isn't automatically underpayment. A finding needs a gap over **0.5 km and over 10%**. For waiting, the taps are by hand, so the gap must be at least **2 minutes**. The GPS numbers themselves already err low (Day 12), so whatever passes both filters is a conservative claim.
+
+**3. Never claim the same rupee twice**
+The screen can already show a shortfall (say it counts 4 km and pays for 3), and the GPS can show more (6 km ridden). The old check claims the screen's gap. The GPS check claims only **what is due for the GPS km, minus the larger of what was paid and what the screen's own km were due**. The two findings add up to exactly "due for the km ridden − paid", and a test checks that sum. This matters because `total_owed` goes into a complaint.
+
+**4. The Coach's honest hour**
+"₹ per hour" depends entirely on what counts as an hour. Counting only accepted → delivered makes every rider look rich, because it leaves out the 20 minutes they waited for the order. So each order owns the time from the **previous delivery** (or the shift start) to its own delivery, and fuel for **every km in that time**, including riding back toward the restaurants. Idle time after the last order of a shift belongs to no order and is left out (that's in the text). Orders the phone logged but whose pay PayCheck never saw are **left out and counted** ("1 order had no screenshot"), not guessed. Their time still moves the "previous delivery" forward, so it isn't added to the next order.
+
+**5. Don't crown a winner on two data points**
+A "best time to ride" built from one lucky order is noise. The Coach names a best slot only when at least two slots have 3+ orders each. Before that it shows the numbers with their order counts, so the rider can judge.
+
+**6. Social security: count what you can see, and say so**
+From the Social Security (Central) Rules, 2026 (notified 8 May 2026): a gig worker qualifies with **90 days with one aggregator or 120 across aggregators** in a financial year. A day counts if they earned **any** amount, and three apps on one day count as **three** days. That last rule is why the counter keys on (app, date) pairs, not dates. PayCheck only sees days with a logged trip or an order screenshot, so its count is a floor, and the reply says the app's own count may be higher. The thresholds live in a sourced JSON file, like the escalation ladder, so a rule change is a data edit, not a code change.
+
+**7. Zones without a map service**
+To group earnings by area, I need "Koramangala", not raw coordinates. A geocoding API would mean a key, a cost and sending riders' locations to a third party. Instead, `data/zones/bengaluru.json` lists 17 well-known area centres. A pickup is named after the nearest centre within 3 km, otherwise "elsewhere". It's approximate on purpose: good enough to compare areas, with no data leaving the server.
+
+### Bugs / surprises and how they were fixed
+- **My test helper rode 10× too far.** The first Coach test said ₹-8/hour over 3.5 hours for a 4 km order. The bug was in the test's `Rider.ride()`: 300 GPS fixes per km instead of 30. The Coach was right about the data it was given. Lesson: when a test fails with absurd numbers, check the fixture before the code.
+- **A day off looked like idle time.** My first "lunch vs dinner" test had the rider wait 7 hours between orders *inside one shift*, which (correctly) made dinner look terrible. Ending the shift and starting a new one fixed the scenario. It's also a good reminder for riders: end the shift in the logger when you stop.
+- **₹-7 printed as ₹7.** `rupees()` shows the absolute value (it was built for amounts owed). A slow, long ride can cost more fuel than it pays, so the Coach adds the minus sign itself.
+- **The area I expected was wrong.** I assumed a pickup 5 km north of Koramangala was "elsewhere". It's within 3 km of the Indiranagar centre. The test now says Indiranagar.
+
+### Interview questions
+<details><summary>Q: How do you join two records of the same event from different systems without a shared key?</summary>
+Use an exact key when there is one (here, the order number the rider typed). Otherwise use a window on a shared attribute (delivery time, same platform) and require the match to be unique. If two records fit, refuse to guess. Decide which error is worse: here a false match puts a wrong amount in a legal complaint, so precision beats recall.
+</details>
+
+<details><summary>Q: Two checks can find the same underpayment. How do you avoid double counting?</summary>
+Make the second check claim only its increment. The GPS finding is `due(GPS km) − max(paid, due(screen km))`, so the screen finding plus the GPS finding always add up to `due(GPS km) − paid`. And write a test that sums them, because `total_owed` goes into the complaint.
+</details>
+
+<details><summary>Q: How did you define "earnings per hour" for a gig worker?</summary>
+Time includes the wait for the order: each order owns the time since the previous delivery or the shift start. Fuel covers every km in that window, including dead-heading. Orders with unknown pay are excluded and counted, not estimated. Idle time after the last order of a shift is left out, and the text says so. The definition matters more than the arithmetic, because the "on-order time only" version overstates pay by a lot.
+</details>
+
+<details><summary>Q: Why keep legal thresholds in a JSON file?</summary>
+They're facts with sources and dates, not logic. A file can carry its sources, can be reviewed by someone who doesn't read Python, and can change when the rules change (the 2026 Central Rules replaced the draft) without touching tested code. It's the same pattern as the Karnataka escalation ladder.
+</details>
+
+### Open items carried forward
+- [ ] English plural: "1 orders" in Coach rows. Needs a singular variant (and its translations).
+- [ ] The days counter is a floor. A weekly statement says how many orders, not which days, so it can't add days. If riders send daily payout screens later, count those too.
+- [ ] Statements with a per-order list could be matched to trips one order at a time. For now the GPS check runs on order screens only.
+- [ ] Batched orders: the Coach starts an overlapping order no later than its "accepted" tap. That's untested on real data, which needs the "+ add another order" button (Day 12 open item).
+- [ ] `FUEL_COST_PER_KM` is one number for everyone. Per-worker (petrol bike, EV, bicycle) belongs in onboarding.
+- [ ] Zones are Bengaluru only, and approximate.
+
+---
+
 <!-- Template for the next days:
 
 ## Day N — <title> (<date>)

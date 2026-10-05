@@ -9,10 +9,10 @@ Built for the Nebius x NVIDIA Global AI Hackathon (Best Apps and Agents). It run
 |---|---|
 | Orchestrator | Routes messages and keeps per-worker memory |
 | Evidence | Screenshot (payout, order or the app's rate card) → structured data (Nemotron VL). Voice notes → text (Whisper) |
-| Auditor | Deterministic pay math, expected vs actual (no LLM arithmetic) |
+| Auditor | Deterministic pay math, expected vs actual (no LLM arithmetic). Also checks an order against the rider's own GPS log |
 | Rights Researcher | Rate cards, incentive terms, gig-worker laws, grievance channels (web search, every fact quoted) |
 | Advocate | Complaint drafts up the Karnataka ladder (in-app → IDRC → Welfare Board) with deadlines tracked. The worker approves every one |
-| Coach | Earnings per hour after fuel, by slot and zone |
+| Coach | Net ₹/hour after fuel, by time of day and area. Counts days toward gig-worker social security (90/120) and nudges e-Shram registration |
 | Collective Insights | Anonymized patterns across workers |
 
 ## Setup
@@ -119,9 +119,31 @@ Set up the free test number (about 15 minutes, needs a Meta developer account):
 5. **WhatsApp → Configuration → Webhook**: callback URL `https://<tunnel>/whatsapp`, the same verify token, then subscribe to the **messages** field.
 6. Send "hi" to the test number from your phone.
 
+## Shift logger (the worker's own trips)
+The payout screen only shows the platform's numbers. The shift logger records the worker's own: a small web app (PWA) at `/shift` that the rider keeps open during a shift. For each order they tap **Got an order → Reached restaurant → Picked up → Delivered**, and the phone logs where they are. `src/paycheck/gps.py` turns that into the same three numbers an order has: **pickup km, drop km and waiting minutes**. The Auditor compares them with what was paid (see below).
+
+- **Getting the link:** the worker sends **TRIPS** to the bot and gets a private link. The secret is in the link's `#fragment`, which browsers never send to servers, and only its SHA-256 hash is stored. Sending TRIPS again replaces the link and turns the old one off.
+- **Consent comes first:** a screen in the worker's language says what is recorded (location only while a shift is on, plus the taps), why, who sees it (only the worker and PayCheck, never the platforms), and how to stop. The server refuses GPS from anyone who hasn't agreed to the current consent text. **"Stop sharing" deletes every point and tap.**
+- **Numbers that err low:** fixes the phone rates worse than 50 m are dropped, as are jumps faster than 120 km/h. Moves under 15 m count as jitter, holes in the track are bridged with a straight line, and waiting minutes are rounded down. Legs with holes are marked incomplete. A claim built on these numbers never asks for more than the rider actually rode.
+- **Works with bad signal:** points and taps queue on the phone and are sent in batches. A batch sent twice is stored once. The service worker lets the page open offline.
+- **Limits:** a web page only gets GPS while it's on screen (it asks the phone to keep the screen awake), and phones only share location with `https` pages. One order at a time for now (batched orders come later).
+
+Try it: start the server, send `TRIPS` in `scripts/chat.py`, and open the link. On a phone, set `PUBLIC_URL` to the tunnel URL from the WhatsApp setup.
+
+**Checking an order against the GPS.** When a worker confirms an order screenshot, the Auditor looks for the logged trip that is that order. It matches on the order number if the worker typed it, otherwise on time, but only when exactly one trip on that platform was delivered within 5 minutes of the screen's time. A wrong match would claim money for someone else's ride. Two new findings follow:
+- **km undercounted:** the phone logged more paid km (drop, or pickup + drop, as the card says) than the screen counts. A rider's route can be a bit longer than the map's for good reasons, so the gap must be over 0.5 km and over 10%. Only legs tracked end to end count.
+- **wait undercounted:** the rider waited at least 2 minutes longer than the screen says.
+
+Each claims only what the GPS adds on top of the screen's own numbers. If the screen already shows a shortfall, that finding asks for it and the GPS one asks for the rest, never both.
+
+## The Coach
+`src/paycheck/coach.py`, plain arithmetic like the Auditor. **EARNINGS** gives the last 30 days' net ₹/hour after fuel (`FUEL_COST_PER_KM`, default ₹2.50 for a petrol bike), by time of day (morning, lunch, afternoon, dinner, late night) and by the area the order was picked up in (approximate Bengaluru area centres in `data/zones/bengaluru.json`). Each order counts the time from the previous delivery (or the shift start) to its own delivery, and fuel for every km in that time. Waiting for an order is part of what it cost. Orders logged without a pay screenshot are left out and counted, never guessed. A "best time" appears only once two time slots have at least 3 orders each.
+
+**DAYS** counts days toward gig-worker social security under the Code on Social Security, 2020 and the Social Security (Central) Rules, 2026: **90 days with one app, or 120 across apps**, in a financial year (from 1 April). A day counts if the rider earned anything on that app that day, and two apps on one day count twice. The reply always nudges **e-Shram** registration (eshram.gov.in, helpline 14434). The rules and their sources are in `data/social_security.json`. PayCheck can only count days it has seen (logged trips or order screenshots), and it says so.
+
 ## Principles
 - The LLM never does pay math. All arithmetic lives in the deterministic Auditor.
-- We use only data the worker uploads. There is no platform scraping.
+- We use only data the worker uploads or logs, with consent. There is no platform scraping.
 - A human approves every appeal before it is sent.
 
 MIT licensed.

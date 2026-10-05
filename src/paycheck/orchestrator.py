@@ -20,7 +20,7 @@ switch back. Voice notes are transcribed first and then routed like typed text.
 """
 
 from collections.abc import Callable
-from datetime import date
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Literal
 
@@ -29,14 +29,17 @@ from pydantic import BaseModel
 from paycheck import advocate
 from paycheck.advocate import Appeal, Ladder, clocks, how_to_file, load_ladder
 from paycheck.auditor import AuditReport, FindingCategory, RateCard, audit, load_rate_cards, with_worker_cards
+from paycheck.config import settings
 from paycheck.evidence import EvidenceResult, ScreenType, confirmation_text, extract, rupees
-from paycheck import explainer
+from paycheck import coach, explainer, gps
 from paycheck.explainer import Explanation
 from paycheck.i18n import HELP, day, display_name, for_speech, script_language, tr
 from paycheck.memory import Memory, SavedAppeal, SavedAudit
+from paycheck.schemas import IST
 from paycheck.voice import Transcript, transcribe
 
-Intent = Literal["confirm", "reject", "unclear", "send", "status", "escalate", "appeal", "history", "language", "help"]
+Intent = Literal["confirm", "reject", "unclear", "send", "status", "escalate", "appeal", "trips", "earnings", "days",
+                 "history", "language", "help"]
 
 # Keywords in English, Hindi, Bengali and Kannada: native script, Latin letters, and the English
 # word as Whisper writes it when said aloud in that language ("YES" → "येस").
@@ -54,8 +57,15 @@ STATUS = {"status", "deadline", "deadlines", "appeals", "complaints", "स्ट
 ESCALATE = {"escalate", "next", "aage", "आगे", "এগোও", "এগিয়ে", "ಮುಂದೆ", "munde"}
 APPEAL = {"appeal", "complain", "complaint", "shikayat", "शिकायत", "अपील", "অভিযোগ", "অ্যাপিল", "abhijog",
           "ದೂರು", "ಅಪೀಲ್", "dooru", "duru"}
+TRIPS = {"trips", "trip", "gps", "shift", "ट्रिप", "शिफ्ट", "शिफ़्ट", "ট্রিপ", "শিফট", "ಟ್ರಿಪ್", "ಶಿಫ್ಟ್"}
+EARNINGS = {"earnings", "earning", "coach", "kamai", "kamaai", "कमाई", "आमदनी", "আয়", "আয়", "রোজগার", "rojgar",
+            "ಗಳಿಕೆ", "ಸಂಪಾದನೆ", "galike", "sampadane"}
+DAYS = {"days", "eshram", "e-shram", "benefits", "din", "दिन", "ई-श्रम", "ईश्रम", "দিন", "ই-শ্রম", "ದಿನ", "ದಿನಗಳು",
+        "ಇ-ಶ್ರಮ್"}
 HISTORY = {"history", "audits", "owed", "total", "past", "summary", "hisaab", "hisab", "हिसाब", "हिस्ट्री",
            "হিসাব", "হিশাব", "হিস্ট্রি", "ಲೆಕ್ಕ", "ಹಿಸ್ಟರಿ", "lekka"}
+COACH_DAYS = 30  # the Coach looks at the last month
+
 LANGUAGES = {
     "english": "English", "hindi": "Hindi", "हिंदी": "Hindi", "हिन्दी": "Hindi",
     "kannada": "Kannada", "ಕನ್ನಡ": "Kannada", "bengali": "Bengali", "bangla": "Bengali", "বাংলা": "Bengali",
@@ -78,7 +88,7 @@ class Message(BaseModel):
 
 class Reply(BaseModel):
     text: str
-    agent: Literal["evidence", "auditor", "advocate", "memory", "orchestrator"]  # who produced it, for logs and the demo
+    agent: Literal["evidence", "auditor", "advocate", "coach", "memory", "orchestrator"]  # who produced it, for logs and the demo
     language: str = "English"
     speech: str | None = None  # set when the worker spoke: what to say back as a voice note
     heard: str | None = None  # the voice note as transcribed
@@ -101,7 +111,8 @@ def detect_intent(text: str) -> Intent:
         return "reject"
     if words == [words[0]] and words[0] in SEND:  # approval must be the whole message, not "send history"
         return "send"
-    for intent, keywords in (("status", STATUS), ("escalate", ESCALATE), ("appeal", APPEAL)):
+    for intent, keywords in (("status", STATUS), ("escalate", ESCALATE), ("appeal", APPEAL), ("trips", TRIPS),
+                             ("earnings", EARNINGS), ("days", DAYS)):
         if any(w in keywords for w in words):
             return intent
     if any(w in LANGUAGES for w in words):
@@ -200,8 +211,10 @@ class Orchestrator:
                                                                     "Send me a screenshot of a payout or an order."))
         if result.rate_card:
             return self._save_rate_card(worker, result.rate_card)
-        report = audit(result, with_worker_cards(self.cards, self.memory.rate_cards(worker)))
+        report = audit(result, with_worker_cards(self.cards, self.memory.rate_cards(worker)),
+                       self._logged_trips(worker, result.order.completed_at) if result.order else None)
         saved = self.memory.save_audit(worker, report)
+        self.memory.save_orders(worker, [result.order] if result.order else result.statement.orders)
         self.memory.set_pending(worker, None)
         text = self.explain(report, self.memory.language(worker)).text
         if saved is None:
@@ -211,6 +224,11 @@ class Orchestrator:
             text += "\n\n" + self._t(worker, "Reply APPEAL and I'll write the complaint to {platform} for you.",
                                      platform=report.platform.value.title())
         return Reply(agent="auditor", text=text)
+
+    def _logged_trips(self, worker: str, around: datetime) -> list[gps.Trip]:
+        """Trips from the shift logger in the day before an order, to check the order against."""
+        since = around - timedelta(days=1)
+        return gps.trips(*self.memory.track(worker, since=int(since.timestamp() * 1000)))
 
     def _save_rate_card(self, worker: str, card: RateCard) -> Reply:
         self.memory.save_rate_card(worker, card)
@@ -346,6 +364,36 @@ class Orchestrator:
                 status += self._t(worker, " (paid {lost} less after a rate cut)", lost=rupees(lost))
             lines.append(f"• {a.platform.title()} {a.subject}: {status}")
         return Reply(agent="memory", text="\n".join(lines))
+
+    def _trips(self, message: Message) -> Reply:
+        """The private link to the shift logger (shift.py). Each request makes a new one."""
+        worker = message.worker_id
+        about = self._t(worker, "Here's your private shift link. Open it on this phone when you start a shift: "
+                                "for every order it logs how far you ride and how long you wait, so I can check "
+                                "your km and waiting pay. Nothing is recorded until you agree on the first screen.")
+        warning = self._t(worker, "Don't share this link: it opens your trips. Send TRIPS again for a new one, "
+                                  "and the old one stops working.")
+        link = f"{settings.public_url.rstrip('/')}/shift/#t={self.memory.new_shift_link(worker)}"
+        return Reply(agent="orchestrator", text="\n\n".join([about, link, warning]),
+                     speech="\n\n".join([about, warning]))  # a secret read aloud helps nobody
+
+    # --- Coach: net ₹/hour after fuel, and days toward social security ---
+
+    def _earnings(self, message: Message) -> Reply:
+        worker = message.worker_id
+        since = datetime.now(IST) - timedelta(days=COACH_DAYS)
+        events, points = self.memory.track(worker, since=int(since.timestamp() * 1000))
+        report = coach.coach(events, points, self.memory.orders(worker, since=since), settings.fuel_cost_per_km)
+        return Reply(agent="coach", text=coach.coach_text(report, COACH_DAYS, self.memory.language(worker)))
+
+    def _days(self, message: Message) -> Reply:
+        worker = message.worker_id
+        today = self.today()
+        since = coach.year_start(today)
+        start = int(datetime.combine(since, datetime.min.time(), IST).timestamp() * 1000)
+        trips = gps.trips(*self.memory.track(worker, since=start))
+        days = coach.engagement_days(self.memory.orders(worker), trips, today)
+        return Reply(agent="coach", text=coach.days_text(days, self.memory.language(worker)))
 
     def _language(self, message: Message) -> Reply:
         language = next(LANGUAGES[w] for w in _words(message.text or "") if w in LANGUAGES)

@@ -3,13 +3,16 @@
 A chat arrives one message at a time, so anything that spans messages lives here, not in
 the process: the screenshot read waiting for the worker's YES, their language, every audit
 they confirmed, findings queued for the agent that acts on them (Advocate, Collective), and
-the appeals they approved, with the date each was filed so its deadlines can be tracked, and
-the rate cards they sent from their own app (Day 10).
+the appeals they approved, with the date each was filed so its deadlines can be tracked, the
+rate cards they sent from their own app (Day 10), the trips their phone logged (Day 12), and
+every order screen they confirmed (Day 14: the Coach needs each order's pay).
 
 SQLite because it's one file, needs no server, and survives a restart. Stored objects are
 the same Pydantic models the agents use, saved as JSON, so nothing is re-parsed by hand.
 """
 
+import hashlib
+import secrets
 import sqlite3
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -21,6 +24,8 @@ from pydantic import BaseModel
 from paycheck.advocate import Appeal
 from paycheck.auditor import AuditReport, Finding, RateCard
 from paycheck.evidence import EvidenceResult
+from paycheck.gps import Event, Point
+from paycheck.schemas import Order
 
 DEFAULT_DB = Path(__file__).resolve().parents[2] / "data" / "paycheck.db"
 
@@ -63,6 +68,39 @@ CREATE TABLE IF NOT EXISTS rate_cards (
     effective_from TEXT NOT NULL,
     card TEXT NOT NULL,  -- RateCard JSON, source included
     PRIMARY KEY (worker_id, platform, effective_from)  -- the same card sent again replaces itself
+);
+CREATE TABLE IF NOT EXISTS orders (
+    worker_id TEXT NOT NULL,
+    platform TEXT NOT NULL,
+    order_id TEXT NOT NULL,
+    completed_at TEXT NOT NULL,
+    order_json TEXT NOT NULL,  -- Order JSON, as confirmed
+    PRIMARY KEY (worker_id, platform, order_id)
+);
+CREATE TABLE IF NOT EXISTS shift_links (
+    worker_id TEXT PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,  -- sha256 of the link's secret: a leaked database opens no one's trips
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS shift_consent (
+    worker_id TEXT PRIMARY KEY,
+    version INTEGER NOT NULL,  -- which consent text they agreed to
+    agreed_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gps_points (
+    worker_id TEXT NOT NULL,
+    t INTEGER NOT NULL,  -- ms since the epoch
+    lat REAL NOT NULL,  -- floats are fine here: nothing is paid in degrees
+    lon REAL NOT NULL,
+    accuracy REAL,
+    PRIMARY KEY (worker_id, t)  -- a batch the phone sends again is stored once
+);
+CREATE TABLE IF NOT EXISTS gps_events (
+    worker_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    event TEXT NOT NULL,  -- Event JSON
+    t INTEGER NOT NULL,
+    PRIMARY KEY (worker_id, id)
 );
 """
 
@@ -178,6 +216,68 @@ class Memory:
         rows = self.db.execute("SELECT card FROM rate_cards WHERE worker_id = ? ORDER BY effective_from", (worker_id,))
         return [RateCard.model_validate_json(card) for (card,) in rows]
 
+    # --- Orders the worker confirmed, for the Coach ---
+
+    def save_orders(self, worker_id: str, orders: list[Order]) -> None:
+        with self.db:
+            self._worker(worker_id)
+            self.db.executemany("INSERT OR REPLACE INTO orders (worker_id, platform, order_id, completed_at, order_json) "
+                                "VALUES (?, ?, ?, ?, ?)",
+                                [(worker_id, o.platform.value, o.order_id, o.completed_at.isoformat(), o.model_dump_json())
+                                 for o in orders])
+
+    def orders(self, worker_id: str, since: datetime | None = None) -> list[Order]:
+        rows = self.db.execute("SELECT order_json FROM orders WHERE worker_id = ? ORDER BY completed_at", (worker_id,))
+        found = [Order.model_validate_json(o) for (o,) in rows]
+        return [o for o in found if since is None or o.completed_at >= since]
+
+    # --- The shift logger: a private link, consent, and the trips the phone logged ---
+
+    def new_shift_link(self, worker_id: str) -> str:
+        """A fresh secret for the worker's shift-logger link. Any older link stops working."""
+        token = secrets.token_urlsafe(24)
+        with self.db:
+            self._worker(worker_id)
+            self.db.execute("INSERT OR REPLACE INTO shift_links (worker_id, token_hash, created_at) VALUES (?, ?, ?)",
+                            (worker_id, _hash(token), datetime.now(UTC).isoformat()))
+        return token
+
+    def shift_worker(self, token: str) -> str | None:
+        row = self.db.execute("SELECT worker_id FROM shift_links WHERE token_hash = ?", (_hash(token),)).fetchone()
+        return row[0] if row else None
+
+    def consent(self, worker_id: str) -> int | None:
+        """The consent version the worker agreed to, or None."""
+        row = self.db.execute("SELECT version FROM shift_consent WHERE worker_id = ?", (worker_id,)).fetchone()
+        return row[0] if row else None
+
+    def set_consent(self, worker_id: str, version: int) -> None:
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO shift_consent (worker_id, version, agreed_at) VALUES (?, ?, ?)",
+                            (worker_id, version, datetime.now(UTC).isoformat()))
+
+    def save_track(self, worker_id: str, points: list[Point], events: list[Event]) -> None:
+        with self.db:
+            self.db.executemany("INSERT OR IGNORE INTO gps_points (worker_id, t, lat, lon, accuracy) VALUES (?, ?, ?, ?, ?)",
+                                [(worker_id, p.t, p.lat, p.lon, p.accuracy) for p in points])
+            self.db.executemany("INSERT OR IGNORE INTO gps_events (worker_id, id, event, t) VALUES (?, ?, ?, ?)",
+                                [(worker_id, e.id, e.model_dump_json(), e.t) for e in events])
+
+    def track(self, worker_id: str, since: int = 0) -> tuple[list[Event], list[Point]]:
+        """Taps and GPS fixes from `since` (ms since the epoch) on."""
+        events = [Event.model_validate_json(e) for (e,) in self.db.execute(
+            "SELECT event FROM gps_events WHERE worker_id = ? AND t >= ? ORDER BY t", (worker_id, since))]
+        points = [Point(t=t, lat=lat, lon=lon, accuracy=acc) for t, lat, lon, acc in self.db.execute(
+            "SELECT t, lat, lon, accuracy FROM gps_points WHERE worker_id = ? AND t >= ? ORDER BY t",
+            (worker_id, since))]
+        return events, points
+
+    def delete_track(self, worker_id: str) -> None:
+        """Withdrawing consent deletes every location and tap. The link stays, so they can start again."""
+        with self.db:
+            for table in ("gps_points", "gps_events", "shift_consent"):
+                self.db.execute(f"DELETE FROM {table} WHERE worker_id = ?", (worker_id,))
+
     # --- Appeals: a draft waits for SEND; filed ones have deadlines ---
 
     def save_draft(self, worker_id: str, audit_id: int, appeal: Appeal) -> SavedAppeal:
@@ -213,3 +313,7 @@ class Memory:
         rows = self.db.execute(f"SELECT id, audit_id, step, status, appeal, filed_on FROM appeals WHERE {where} ORDER BY id", args)
         return [SavedAppeal(id=i, audit_id=a, step=st, status=s, appeal=Appeal.model_validate_json(j), filed_on=f)
                 for i, a, st, s, j, f in rows]
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()

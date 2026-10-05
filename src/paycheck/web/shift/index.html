@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PayCheck Shift</title>
+<meta name="theme-color" content="#14532d">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+  :root {
+    --bg: #f6f7f4; --card: #ffffff; --ink: #14181a; --muted: #5b6468; --line: #dde1dc;
+    --go: #15803d; --go-ink: #ffffff; --stop: #b42318; --warn-bg: #fff4d6; --warn-ink: #6b4a00;
+    --chip: #eef1ec; --chip-on: #14532d; --chip-on-ink: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1312; --card: #181e1c; --ink: #eef2ef; --muted: #9aa6a1; --line: #2a3330;
+      --go: #22a35a; --go-ink: #04140a; --stop: #f0645a; --warn-bg: #3a2e0c; --warn-ink: #ffd98a;
+      --chip: #222a27; --chip-on: #22a35a; --chip-on-ink: #04140a;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink); }
+  body { font: 17px/1.45 system-ui, -apple-system, "Noto Sans", "Noto Sans Devanagari", "Noto Sans Bengali",
+         "Noto Sans Kannada", sans-serif; padding: env(safe-area-inset-top) 16px calc(24px + env(safe-area-inset-bottom)); }
+  main { max-width: 480px; margin: 0 auto; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 14px 0 10px; }
+  header b { font-size: 18px; letter-spacing: .01em; }
+  #sync { font-size: 13px; color: var(--muted); text-align: right; }
+  [hidden] { display: none !important; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin: 12px 0; }
+  h1 { font-size: 24px; line-height: 1.25; margin: 6px 0 12px; }
+  h2 { font-size: 15px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 20px 0 6px; }
+  ul.facts { padding-left: 0; list-style: none; margin: 0; }
+  ul.facts li { padding: 10px 0; border-top: 1px solid var(--line); }
+  ul.facts li:first-child { border-top: 0; }
+  ul.facts b { display: block; }
+  button { font: inherit; border: 0; border-radius: 14px; cursor: pointer; touch-action: manipulation; }
+  .big { width: 100%; min-height: 76px; font-size: 22px; font-weight: 700; background: var(--go); color: var(--go-ink); margin: 8px 0; }
+  .big:active { filter: brightness(.92); }
+  .plain { width: 100%; min-height: 52px; background: transparent; color: var(--ink); border: 1px solid var(--line); margin: 6px 0; }
+  .danger { color: var(--stop); border-color: currentColor; }
+  .link { background: none; color: var(--muted); text-decoration: underline; padding: 12px 0; width: 100%; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px; }
+  .chip { min-height: 44px; padding: 0 16px; background: var(--chip); color: var(--ink); }
+  .chip[aria-pressed="true"] { background: var(--chip-on); color: var(--chip-on-ink); font-weight: 600; }
+  input { font: inherit; width: 100%; min-height: 48px; padding: 0 12px; border: 1px solid var(--line);
+          border-radius: 10px; background: var(--card); color: var(--ink); }
+  label { display: block; font-size: 15px; color: var(--muted); margin-top: 6px; }
+  .stage { font-size: 15px; color: var(--muted); }
+  .now { font-size: 30px; font-weight: 700; margin: 2px 0 4px; font-variant-numeric: tabular-nums; }
+  .warn { background: var(--warn-bg); color: var(--warn-ink); border-radius: 10px; padding: 10px 12px; font-size: 15px; margin: 8px 0; }
+  .trip { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+  .trip:first-child { border-top: 0; }
+  .trip small { color: var(--muted); grid-column: 1 / -1; }
+  .num { font-variant-numeric: tabular-nums; text-align: right; }
+  .empty { color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <header><b>PayCheck · <span data-t="shift">Shift</span></b><span id="sync"></span></header>
+
+  <section id="error" class="card" hidden><h1 id="error-title"></h1><p id="error-text"></p></section>
+
+  <section id="consent" hidden>
+    <h1 data-t="consent_title">Log your own trips</h1>
+    <div class="card">
+      <ul class="facts">
+        <li><b data-t="c_what_h">What is recorded</b><span data-t="c_what">Your location, only while a shift is switched on here, plus the buttons you tap for each order and its number if you type it. Never in the background, never when the shift is off.</span></li>
+        <li><b data-t="c_why_h">Why</b><span data-t="c_why">To work out how far you rode and how long you waited for each order, and check that against what the app paid you.</span></li>
+        <li><b data-t="c_who_h">Who sees it</b><span data-t="c_who">Only you and PayCheck. It is never sent to Swiggy, Zomato or any other company, and never sold. If your trips are ever used together with other riders', it is only totals, without your name or your routes.</span></li>
+        <li><b data-t="c_stop_h">Stop any time</b><span data-t="c_stop">"Stop sharing" at the bottom of this page deletes every location and tap you have logged.</span></li>
+      </ul>
+    </div>
+    <button class="big" id="agree" data-t="agree">I agree</button>
+    <button class="link" id="decline" data-t="decline">Not now</button>
+  </section>
+
+  <section id="app" hidden>
+    <div id="off">
+      <button class="big" id="start" data-t="start_shift">Start shift</button>
+      <p class="warn" data-t="keep_open">Keep this page open on screen while you ride. Phones stop sharing location when the screen locks.</p>
+    </div>
+
+    <div id="on" hidden>
+      <div id="idle" class="card">
+        <div class="stage" data-t="which_app">Which app is this order from?</div>
+        <div class="chips" id="platforms"></div>
+        <label for="order-ref" data-t="order_ref">Order number (optional)</label>
+        <input id="order-ref" inputmode="text" autocomplete="off" maxlength="40">
+        <button class="big" id="accept" data-t="accepted">Got an order</button>
+      </div>
+
+      <div id="trip" class="card" hidden>
+        <div class="stage" id="trip-what"></div>
+        <div class="now" id="trip-now"></div>
+        <div class="stage" id="trip-since"></div>
+        <button class="big" id="next"></button>
+        <button class="plain" id="cancel" data-t="cancelled">Order cancelled</button>
+      </div>
+
+      <p class="warn" id="gps-warn" hidden></p>
+      <button class="plain" id="end" data-t="end_shift">End shift</button>
+    </div>
+
+    <h2 data-t="today">Today</h2>
+    <div class="card" id="trips"><p class="empty" data-t="no_trips">No trips yet.</p></div>
+
+    <button class="plain danger" id="withdraw" data-t="withdraw">Stop sharing and delete my trips</button>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

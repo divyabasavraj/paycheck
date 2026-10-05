@@ -1,0 +1,23 @@
+{
+  "_note": "Approximate centres of well-known Bengaluru areas, for naming where an order was picked up. A pickup more than radius_m from every centre is 'elsewhere'. Good enough to compare areas, not a map.",
+  "radius_m": 3000,
+  "zones": [
+    {"name": "Koramangala", "lat": 12.9352, "lon": 77.6245},
+    {"name": "Indiranagar", "lat": 12.9719, "lon": 77.6412},
+    {"name": "HSR Layout", "lat": 12.9116, "lon": 77.6474},
+    {"name": "BTM Layout", "lat": 12.9166, "lon": 77.6101},
+    {"name": "Jayanagar", "lat": 12.9250, "lon": 77.5938},
+    {"name": "JP Nagar", "lat": 12.9063, "lon": 77.5857},
+    {"name": "Banashankari", "lat": 12.9255, "lon": 77.5468},
+    {"name": "MG Road", "lat": 12.9756, "lon": 77.6050},
+    {"name": "Majestic", "lat": 12.9767, "lon": 77.5713},
+    {"name": "Malleshwaram", "lat": 13.0035, "lon": 77.5647},
+    {"name": "Rajajinagar", "lat": 12.9910, "lon": 77.5525},
+    {"name": "Hebbal", "lat": 13.0358, "lon": 77.5970},
+    {"name": "Yelahanka", "lat": 13.1007, "lon": 77.5963},
+    {"name": "Marathahalli", "lat": 12.9569, "lon": 77.7011},
+    {"name": "Bellandur", "lat": 12.9260, "lon": 77.6762},
+    {"name": "Whitefield", "lat": 12.9698, "lon": 77.7500},
+    {"name": "Electronic City", "lat": 12.8452, "lon": 77.6602}
+  ]
+}
