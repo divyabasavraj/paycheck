@@ -4,7 +4,7 @@
 
 Built for the Nebius x NVIDIA Global AI Hackathon (Best Apps and Agents). It runs on **Nebius Token Factory** using **NVIDIA Nemotron** models.
 
-## Agents (planned)
+## Agents
 | Agent | Job |
 |---|---|
 | Orchestrator | Routes messages and keeps per-worker memory |
@@ -13,7 +13,7 @@ Built for the Nebius x NVIDIA Global AI Hackathon (Best Apps and Agents). It run
 | Rights Researcher | Rate cards, incentive terms, gig-worker laws, grievance channels (web search, every fact quoted) |
 | Advocate | Complaint drafts up the Karnataka ladder (in-app → IDRC → Welfare Board) with deadlines tracked. The worker approves every one |
 | Coach | Net ₹/hour after fuel, by time of day and area. Counts days toward gig-worker social security (90/120) and nudges e-Shram registration |
-| Collective Insights | Anonymized patterns across workers |
+| Collective Insights | Anonymised patterns across workers: what a rate cut did to ₹/hour per area, and underpayment concentrated in one area or starting one week |
 
 ## Setup
 ```bash
@@ -141,9 +141,38 @@ Each claims only what the GPS adds on top of the screen's own numbers. If the sc
 
 **DAYS** counts days toward gig-worker social security under the Code on Social Security, 2020 and the Social Security (Central) Rules, 2026: **90 days with one app, or 120 across apps**, in a financial year (from 1 April). A day counts if the rider earned anything on that app that day, and two apps on one day count twice. The reply always nudges **e-Shram** registration (eshram.gov.in, helpline 14434). The rules and their sources are in `data/social_security.json`. PayCheck can only count days it has seen (logged trips or order screenshots), and it says so.
 
+## Collective Insights
+One rider can appeal a missing ₹40, but nobody can appeal a rate card, and one rider can't tell bad luck from a platform's map that's wrong for a whole area. `src/paycheck/collective.py` (plain arithmetic, no model) pools every confirmed audit and looks for what only many audits show.
+
+- **The pool is anonymised before anything is counted.** Each confirmed audit adds one record: platform, day, time-of-day slot, pickup area (only if the shift logger was on), pay, time, km and the findings. There are no names, phone numbers, order ids, coordinates or clock times. A rider is a salted hash, used only to count distinct riders. **Nothing is reported about fewer than 5 riders** (k-anonymity). `Memory.leave_pool()` takes a worker's records back out.
+- **Rate changes:** for every rate card that got worse, net ₹/hour after fuel in the 28 days before and after, overall and per area. Only riders who worked both before and after count, so a change in who works there can't fake the effect or hide it.
+- **Patterns:** a kind of underpayment on at least 5% of an area's checks and at least twice the rate in the rest of the platform, or across the whole platform if it's everywhere. Reported with the week it started. GPS-only findings are rated against GPS-logged orders only.
+- **The brief:** `brief()` writes it as plain-English evidence for a union, the Welfare Board or the press. Every number is computed.
+
+**The simulated city** (`src/paycheck/simulate.py`). Real data from hundreds of riders doesn't exist yet, so PayCheck makes it: 200 Bengaluru riders over 12 weeks (~171k orders), on one or two apps, three in four using the shift logger. Every order goes through the real Auditor. Four ways of underpaying are planted and recorded as ground truth, and the tests check that the Collective finds exactly those, in the right areas and weeks:
+
+| Planted | Found as |
+|---|---|
+| Swiggy stops counting the wait at 10 min in Koramangala and HSR Layout, from 17 Aug | wait undercounted on 12–13% of GPS-logged orders there (2–3% elsewhere), since the week of 17 Aug |
+| Zomato's map pays about a third fewer km in Whitefield and Marathahalli | km undercounted on 42% of GPS-logged orders there (4% elsewhere), from the start |
+| Zepto pays ₹15 where its minimum is ₹20, from 7 Sep | below minimum on 7% of all Zepto screens, every area, since the week of 7 Sep |
+| An odd unpaid wait on 2% of Swiggy orders | not reported: noise |
+
+The Blinkit rate card (illustrative, ₹25 → ₹15 minimum on 1 Sep) shows as net ₹/hour after fuel falling 38% (₹79 → ₹49) for the 29 riders who worked both before and after. These numbers come from the simulation's pay model, not from real riders.
+
+Try it: `uv run python scripts/simulate.py` (a few seconds; writes `data/simulated.db`), then `uv run python scripts/collective.py` (add `--json report.json` for the dashboard).
+
+## Dashboard
+A Next.js app in `dashboard/` (see its README to run it), over a small API in `src/paycheck/dashboard.py`. Three pages, three kinds of access:
+
+- **A rider's own page** (`/me`). The rider sends **PAGE** and gets a private link: the secret is in the `#fragment` (never sent to a server or logged) and only its hash is stored, like the shift-logger link but separate from it. It shows what PayCheck found they're owed, each complaint on its Karnataka ladder with the dates that matter, and every check. In Hindi, Bengali or Kannada; the complaint itself and the Auditor's working stay English.
+- **Collective evidence** (`/collective`), public because it's built only from the anonymised pool and never shows fewer than 5 riders: the areas of Bengaluru as a transit-style map (no map tiles, so nothing about who's looking leaves the server), the underpayment patterns with the week they started, what each rate cut did to net ₹/hour for the same riders, and the plain-text evidence brief to copy. Point `COLLECTIVE_DB` at `data/simulated.db` to show the simulated city (the page says so).
+- **Agents, live** (`/live`), for the operator (`DASHBOARD_TOKEN`): a demo chat that sends mock screenshots and replies through the real agents, beside every agent's steps as they happen (server-sent events). It shows where code decides (Orchestrator, Auditor, Collective) and where a model only writes (Evidence, Explainer, Advocate). Steps are kept in memory only, and a rider shows as a short tag salted per server start, never their number.
+
 ## Principles
 - The LLM never does pay math. All arithmetic lives in the deterministic Auditor.
 - We use only data the worker uploads or logs, with consent. There is no platform scraping.
+- Collective numbers are anonymised, and never shown for fewer than 5 riders.
 - A human approves every appeal before it is sent.
 
 MIT licensed.

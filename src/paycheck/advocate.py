@@ -14,7 +14,6 @@ Nothing is sent by PayCheck. The worker reads the draft and approves it with SEN
 the clocks. (Platforms have no complaint API; the worker pastes it into the app.)
 """
 
-import json
 import re
 from datetime import date, timedelta
 from pathlib import Path

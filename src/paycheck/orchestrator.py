@@ -28,18 +28,20 @@ from pydantic import BaseModel
 
 from paycheck import advocate
 from paycheck.advocate import Appeal, Ladder, clocks, how_to_file, load_ladder
-from paycheck.auditor import AuditReport, FindingCategory, RateCard, audit, load_rate_cards, with_worker_cards
+from paycheck.auditor import AuditReport, RateCard, audit, load_rate_cards, with_worker_cards
 from paycheck.config import settings
 from paycheck.evidence import EvidenceResult, ScreenType, confirmation_text, extract, rupees
 from paycheck import coach, explainer, gps
+from paycheck.collective import contribution
 from paycheck.explainer import Explanation
 from paycheck.i18n import HELP, day, display_name, for_speech, script_language, tr
 from paycheck.memory import Memory, SavedAppeal, SavedAudit
 from paycheck.schemas import IST
+from paycheck.trace import step, tracer
 from paycheck.voice import Transcript, transcribe
 
-Intent = Literal["confirm", "reject", "unclear", "send", "status", "escalate", "appeal", "trips", "earnings", "days",
-                 "history", "language", "help"]
+Intent = Literal["confirm", "reject", "unclear", "send", "status", "escalate", "appeal", "trips", "page", "earnings",
+                 "days", "history", "language", "help"]
 
 # Keywords in English, Hindi, Bengali and Kannada: native script, Latin letters, and the English
 # word as Whisper writes it when said aloud in that language ("YES" → "येस").
@@ -58,6 +60,7 @@ ESCALATE = {"escalate", "next", "aage", "आगे", "এগোও", "এগি�
 APPEAL = {"appeal", "complain", "complaint", "shikayat", "शिकायत", "अपील", "অভিযোগ", "অ্যাপিল", "abhijog",
           "ದೂರು", "ಅಪೀಲ್", "dooru", "duru"}
 TRIPS = {"trips", "trip", "gps", "shift", "ट्रिप", "शिफ्ट", "शिफ़्ट", "ট্রিপ", "শিফট", "ಟ್ರಿಪ್", "ಶಿಫ್ಟ್"}
+PAGE = {"page", "dashboard", "पेज", "डैशबोर्ड", "পেজ", "ড্যাশবোর্ড", "ಪೇಜ್", "ಡ್ಯಾಶ್‌ಬೋರ್ಡ್"}
 EARNINGS = {"earnings", "earning", "coach", "kamai", "kamaai", "कमाई", "आमदनी", "আয়", "আয়", "রোজগার", "rojgar",
             "ಗಳಿಕೆ", "ಸಂಪಾದನೆ", "galike", "sampadane"}
 DAYS = {"days", "eshram", "e-shram", "benefits", "din", "दिन", "ई-श्रम", "ईश्रम", "দিন", "ই-শ্রম", "ದಿನ", "ದಿನಗಳು",
@@ -111,7 +114,7 @@ def detect_intent(text: str) -> Intent:
         return "reject"
     if words == [words[0]] and words[0] in SEND:  # approval must be the whole message, not "send history"
         return "send"
-    for intent, keywords in (("status", STATUS), ("escalate", ESCALATE), ("appeal", APPEAL), ("trips", TRIPS),
+    for intent, keywords in (("status", STATUS), ("escalate", ESCALATE), ("appeal", APPEAL), ("trips", TRIPS), ("page", PAGE),
                              ("earnings", EARNINGS), ("days", DAYS)):
         if any(w in keywords for w in words):
             return intent
@@ -144,6 +147,16 @@ class Orchestrator:
         self.cards = load_rate_cards() if cards is None else cards
 
     def handle(self, message: Message) -> Reply:
+        run = tracer.start(message.worker_id)
+        try:
+            reply = self._handle(message)
+            step("orchestrator", f"replied ({reply.agent}, {reply.language}, {len(reply.text)} characters)"
+                 + (", with a voice note" if reply.speech else ""))
+            return reply
+        finally:
+            tracer.end(run)
+
+    def _handle(self, message: Message) -> Reply:
         worker = message.worker_id
         heard = notice = None
         if message.audio:
@@ -155,12 +168,15 @@ class Orchestrator:
                 reply = Reply(agent="orchestrator", text=self._t(worker, "Sorry, I couldn't hear that voice note. "
                                                                          "Please try again, or type your message."))
                 return self._finish(worker, reply, "", None)
+            step("voice", f"heard “{heard}”")
             message = message.model_copy(update={"text": heard, "audio": None})
 
         if message.image:
+            step("orchestrator", "screenshot received → Evidence agent")
             reply = self._screenshot(message)
         else:
             intent = detect_intent(message.text or "")
+            step("orchestrator", f"“{(message.text or '')[:60]}” → intent {intent.upper()} (keywords, no model)")
             if intent != "language":  # a language request is its own, clearer switch
                 notice = self._follow_script(worker, message.text or "")
             reply = getattr(self, f"_{intent}")(message)
@@ -196,9 +212,14 @@ class Orchestrator:
         worker = message.worker_id
         try:
             result = self.read_screen(message.image, message.mime)
-        except Exception:  # model down, bad JSON, ...: the worker just needs to know to retry
+        except Exception as e:  # model down, bad JSON, ...: the worker just needs to know to retry
+            step("evidence", f"couldn't read the screenshot: {type(e).__name__}")
             return Reply(agent="evidence", text=self._t(worker, "Sorry, I couldn't read that screenshot just now. "
                                                                 "Please try again in a minute."))
+        read = result.statement or result.order or result.rate_card
+        step("evidence", f"read a {result.screen_type.value.replace('_', ' ')}"
+             + (f" from {read.platform.value.title()}" if read else f": {result.reason or 'nothing readable'}")
+             + "; waiting for the worker's YES", warnings=result.warnings)
         # A new screenshot replaces any read still waiting for a YES.
         self.memory.set_pending(worker, None if result.screen_type == ScreenType.UNKNOWN else result)
         return Reply(agent="evidence", text=confirmation_text(result, self.memory.language(worker)))
@@ -211,12 +232,22 @@ class Orchestrator:
                                                                     "Send me a screenshot of a payout or an order."))
         if result.rate_card:
             return self._save_rate_card(worker, result.rate_card)
+        track = self._track_before(worker, result.order.completed_at) if result.order else None
         report = audit(result, with_worker_cards(self.cards, self.memory.rate_cards(worker)),
-                       self._logged_trips(worker, result.order.completed_at) if result.order else None)
+                       gps.trips(*track) if track else None)
+        step("auditor", f"{report.subject}: {len(report.findings)} finding(s), {rupees(report.total_owed)} owed"
+             + (f", {rupees(report.lost_to_rule_changes)} lost to a rate cut" if report.lost_to_rule_changes else "")
+             + " (plain Python, no model)", findings=[f.kind.value for f in report.findings],
+             gps=bool(track and track[1]))
         saved = self.memory.save_audit(worker, report)
         self.memory.save_orders(worker, [result.order] if result.order else result.statement.orders)
+        if saved is not None:
+            self._pool(worker, saved, report, result, track)
         self.memory.set_pending(worker, None)
-        text = self.explain(report, self.memory.language(worker)).text
+        explained = self.explain(report, self.memory.language(worker))
+        step("explainer", f"wrote the report in {self.memory.language(worker)}" if explained.source == "model"
+             else f"used the fixed template: {(explained.problem or 'no model').rstrip('.')}", source=explained.source)
+        text = explained.text
         if saved is None:
             text += "\n\n" + self._t(worker, "You already sent me this one, so I haven't counted it again. "
                                              "Send HISTORY to see everything I've checked.")
@@ -225,10 +256,21 @@ class Orchestrator:
                                      platform=report.platform.value.title())
         return Reply(agent="auditor", text=text)
 
-    def _logged_trips(self, worker: str, around: datetime) -> list[gps.Trip]:
-        """Trips from the shift logger in the day before an order, to check the order against."""
+    def _track_before(self, worker: str, around: datetime) -> tuple[list[gps.Event], list[gps.Point]]:
+        """Taps and fixes from the shift logger in the day before an order, to check the order against."""
         since = around - timedelta(days=1)
-        return gps.trips(*self.memory.track(worker, since=int(since.timestamp() * 1000)))
+        return self.memory.track(worker, since=int(since.timestamp() * 1000))
+
+    def _pool(self, worker: str, saved: SavedAudit, report: AuditReport, result: EvidenceResult,
+              track: tuple[list[gps.Event], list[gps.Point]] | None) -> None:
+        """Hand the audit to Collective Insights: the area, day and time of day, never who or exactly where."""
+        span = None
+        if result.order and track:
+            span = next((s for s in coach.spans(*track, [result.order]) if s.order is not None), None)
+        self.memory.add_to_pool([contribution(self.memory.pseudonym(worker), report, result.order,
+                                              result.statement, span)])
+        self.memory.set_queue_status(saved.id, "collective", "pooled")
+        step("collective", "added to the anonymised pool" + (f" (area: {span.zone}, {span.slot})" if span else " (no GPS, no area)"))
 
     def _save_rate_card(self, worker: str, card: RateCard) -> Reply:
         self.memory.save_rate_card(worker, card)
@@ -265,7 +307,7 @@ class Orchestrator:
 
     def _escalate(self, message: Message) -> Reply:
         worker = message.worker_id
-        latest = self._latest_by_audit(worker)
+        latest = self.latest_by_audit(worker)
         for saved in reversed(latest):
             if nxt := self.ladder.next_step(saved.step):
                 audit_ = next(a for a in self.memory.audits(worker) if a.id == saved.audit_id)
@@ -279,10 +321,13 @@ class Orchestrator:
     def _draft(self, worker: str, audit_: SavedAudit, step_id: str, history: str) -> Reply:
         appeal = self.draft(audit_.report, self.ladder, step_id, history)
         self.memory.save_draft(worker, audit_.id, appeal)
-        step = self.ladder.step(step_id)
+        rung = self.ladder.step(step_id)
+        step("advocate", f"drafted a {appeal.amount} complaint for {rung.name}; "
+             + ("model wrote the body, every ₹ checked" if appeal.source == "model"
+                else f"fixed template: {(appeal.problem or 'no model').rstrip('.')}") + ". Waiting for SEND", source=appeal.source)
         language = self.memory.language(worker)
         # The complaint goes to the platform, so it stays English; everything around it is translated.
-        intro = tr(language, "Here's a draft complaint for {step}:", step=tr(language, step.name))
+        intro = tr(language, "Here's a draft complaint for {step}:", step=tr(language, rung.name))
         after = ["", tr(language, "Nothing has been sent. Read it, then reply SEND to approve it (I'll tell you "
                                   "where to file it and track the deadlines), or NO to throw it away.")]
         today = self.today()
@@ -301,9 +346,10 @@ class Orchestrator:
         today = self.today()
         self.memory.file_appeal(draft.id, today)
         self.memory.set_queue_status(draft.audit_id, "advocate", "appealed")
-        step = self.ladder.step(draft.step)
+        rung = self.ladder.step(draft.step)
+        step("advocate", f"worker approved; {rung.name} filed {today}, deadline clocks started")
         language = self.memory.language(worker)
-        lines = [tr(language, "Approved. Now file it: {how}", how=how_to_file(step, draft.appeal.platform, language)),
+        lines = [tr(language, "Approved. Now file it: {how}", how=how_to_file(rung, draft.appeal.platform, language)),
                  "", tr(language, "Dates I'm tracking:")]
         lines += self._clocks(worker, draft.audit_id, draft.step, today)
         lines += ["", tr(language, "Send STATUS any time. If it isn't fixed, send ESCALATE and I'll write "
@@ -312,7 +358,7 @@ class Orchestrator:
 
     def _status(self, message: Message) -> Reply:
         worker = message.worker_id
-        latest = self._latest_by_audit(worker)
+        latest = self.latest_by_audit(worker)
         if not latest:
             return Reply(agent="advocate", text=self._t(worker, "You haven't filed any complaints yet. "
                                                                 "Send APPEAL to start one."))
@@ -327,7 +373,7 @@ class Orchestrator:
             lines += self._clocks(worker, saved.audit_id, saved.step, today) + [""]
         return Reply(agent="advocate", text="\n".join(lines).strip())
 
-    def _latest_by_audit(self, worker: str) -> list[SavedAppeal]:
+    def latest_by_audit(self, worker: str) -> list[SavedAppeal]:
         """Each complaint's furthest step (a later step replaces the one before)."""
         latest: dict[int, SavedAppeal] = {}
         for saved in self.memory.appeals(worker):
@@ -339,13 +385,16 @@ class Orchestrator:
         filed = self.memory.appeals(worker, audit_id)
         return filed[-1].filed_on if filed else None
 
-    def _clocks(self, worker: str, audit_id: int, step_id: str, today: date) -> list[str]:
+    def clock_items(self, worker: str, audit_id: int, step_id: str, today: date) -> list[advocate.Clock]:
+        """The dates that matter now for a filed complaint (also shown on the worker's page)."""
         filed = self.memory.appeals(worker, audit_id)
         previous = filed[-2].filed_on if len(filed) > 1 else None
         audit_ = next(a for a in self.memory.audits(worker) if a.id == audit_id)
+        return clocks(self.ladder, step_id, audit_.report.issued_on, filed[-1].filed_on, previous, today)
+
+    def _clocks(self, worker: str, audit_id: int, step_id: str, today: date) -> list[str]:
         language = self.memory.language(worker)
-        return [_clock_line(c, language) for c in clocks(self.ladder, step_id, audit_.report.issued_on,
-                                                          filed[-1].filed_on, previous, today)]
+        return [_clock_line(c, language) for c in self.clock_items(worker, audit_id, step_id, today)]
 
     def _history(self, message: Message) -> Reply:
         worker = message.worker_id
@@ -377,6 +426,18 @@ class Orchestrator:
         return Reply(agent="orchestrator", text="\n\n".join([about, link, warning]),
                      speech="\n\n".join([about, warning]))  # a secret read aloud helps nobody
 
+    def _page(self, message: Message) -> Reply:
+        """The private link to the worker's own page on the dashboard: checks, complaints, deadlines."""
+        worker = message.worker_id
+        about = self._t(worker, "Here's your private page: everything I've checked for you, what you're owed, "
+                                "and your complaints with their deadlines.")
+        warning = self._t(worker, "Don't share this link: it opens your pay and complaints. Send PAGE again for a "
+                                  "new one, and the old one stops working.")
+        link = f"{settings.dashboard_url.rstrip('/')}/me#t={self.memory.new_page_link(worker)}"
+        step("orchestrator", "made a new private page link (only its hash is stored)")
+        return Reply(agent="orchestrator", text="\n\n".join([about, link, warning]),
+                     speech="\n\n".join([about, warning]))
+
     # --- Coach: net ₹/hour after fuel, and days toward social security ---
 
     def _earnings(self, message: Message) -> Reply:
@@ -384,6 +445,8 @@ class Orchestrator:
         since = datetime.now(IST) - timedelta(days=COACH_DAYS)
         events, points = self.memory.track(worker, since=int(since.timestamp() * 1000))
         report = coach.coach(events, points, self.memory.orders(worker, since=since), settings.fuel_cost_per_km)
+        step("coach", f"{report.total.orders} paid orders in {COACH_DAYS} days: "
+             f"{rupees(report.total.per_hour or 0)}/hour after fuel, {report.unpaid} without a pay screenshot")
         return Reply(agent="coach", text=coach.coach_text(report, COACH_DAYS, self.memory.language(worker)))
 
     def _days(self, message: Message) -> Reply:
@@ -393,6 +456,7 @@ class Orchestrator:
         start = int(datetime.combine(since, datetime.min.time(), IST).timestamp() * 1000)
         trips = gps.trips(*self.memory.track(worker, since=start))
         days = coach.engagement_days(self.memory.orders(worker), trips, today)
+        step("coach", f"{days.total} days toward social security since {days.since}; qualifies: {days.qualifies}")
         return Reply(agent="coach", text=coach.days_text(days, self.memory.language(worker)))
 
     def _language(self, message: Message) -> Reply:

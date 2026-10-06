@@ -134,8 +134,12 @@ def test_rule_change_is_queued_for_collective(memory):
     b = bot(memory, truth("blinkit_weekly_rate_cut"))
     b.handle(image())
     b.handle(text("yes"))
-    assert [q.finding.kind for q in memory.queued("collective")] == ["rate_cut"]
-    assert memory.queued("advocate") == []
+    # Collective Insights takes it straight into the pool (Day 17).
+    assert [q.finding.kind for q in memory.queued("collective", status="pooled")] == ["rate_cut"]
+    assert memory.queued("collective") == memory.queued("advocate") == []
+    [pooled] = memory.pool()
+    assert [f.kind for f in pooled.flags] == ["rate_cut"]
+    assert pooled.rider == memory.pseudonym("w1") != "w1"
 
 
 def test_clean_screen_queues_nothing(memory):

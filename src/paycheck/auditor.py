@@ -298,17 +298,25 @@ _RATE_FIELDS = {
 }
 
 
-def _rate_changes(report: AuditReport, card: RateCard, previous: RateCard | None, on: date, orders: int | None):
-    if previous is None or on - card.effective_from > RULE_CHANGE_WINDOW:
-        return
-    change = _adder(report, FindingCategory.RULE_CHANGE)
+def worse_terms(card: RateCard, previous: RateCard) -> list[tuple[str, str]]:
+    """Each term that got worse for the worker from one card to the next: (field, what changed)."""
+    found = []
     for field, (name, lower_is_worse, shown) in _RATE_FIELDS.items():
         new, old = getattr(card, field), getattr(previous, field)
         if new is None or old is None or new == old or (new < old) != lower_is_worse:
             continue
-        detail = f"{name.capitalize()} went from {shown(old)} to {shown(new)} since {_day(card.effective_from, year=True)}."
+        found.append((field, f"{name.capitalize()} went from {shown(old)} to {shown(new)}"))
+    return found
+
+
+def _rate_changes(report: AuditReport, card: RateCard, previous: RateCard | None, on: date, orders: int | None):
+    if previous is None or on - card.effective_from > RULE_CHANGE_WINDOW:
+        return
+    change = _adder(report, FindingCategory.RULE_CHANGE)
+    for field, what in worse_terms(card, previous):
+        detail = f"{what} since {_day(card.effective_from, year=True)}."
         # Only a cut minimum has a knowable cost: the difference on every order.
-        amount = (old - new) * orders if field == "min_per_order" and orders else None
+        amount = (previous.min_per_order - card.min_per_order) * orders if field == "min_per_order" and orders else None
         if amount and orders > 1:
             detail += f" On {orders} orders that's {rupees(amount)} less than the old minimum."
         change(FindingKind.RATE_CUT, amount, detail,

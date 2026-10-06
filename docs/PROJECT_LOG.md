@@ -1431,6 +1431,159 @@ They're facts with sources and dates, not logic. A file can carry its sources, c
 
 ---
 
+## Days 16–17 — A simulated city, and Collective Insights (2026-10-06)
+
+### What changed (files)
+- `src/paycheck/simulate.py` (new): 200 seeded Bengaluru riders over 12 weeks. Each order is paid by the rate card, possibly underpaid by a planted issue, then audited by the **real** `audit_order` with the `Trip` the rider's phone would have logged. Returns the pool and the ground truth (`Planted`: orders hit, riders hit, ₹ really taken).
+- `src/paycheck/collective.py` (new): `Contribution` (one anonymised audit), `contribution()` (audit → pool record), `rate_impacts()`, `patterns()` + `onset()`, `insights()`, and `brief()` (the plain-English evidence).
+- `coach.py`: the per-order time/km/area logic moved into `spans()`, so the Coach and the Collective share one definition of an order's hour. `coach()` now just adds spans up.
+- `auditor.py`: `worse_terms()` describes what got worse between two rate cards, so the Auditor and the Collective use the same words.
+- `memory.py`: `meta` (holds the pool's salt) and `pool` tables; `pseudonym()`, `add_to_pool()`, `pool()`, `leave_pool()`.
+- `orchestrator.py`: every newly confirmed audit joins the pool, with its area and time if the shift logger was on, and its collective findings are marked `pooled`. `_logged_trips()` became `_track_before()` so the track is read once.
+- `scripts/simulate.py`, `scripts/collective.py` (new). `data/simulated.db` is gitignored (36 MB, rebuilt in seconds).
+- `tests/test_collective.py` (19 new). Two queue tests now expect `pooled` instead of `new`. Removed two unused imports (`advocate.py`, `orchestrator.py`) that were there before today. 555 → 574.
+
+### Commands used
+```bash
+uv run python scripts/simulate.py      # 200 riders, ~171k orders, ~4 s
+uv run python scripts/collective.py    # the evidence brief; --json out.json for the dashboard
+uv run pytest -q                       # 574 passed
+uvx ruff check --select F src scripts tests
+```
+
+### Concepts and decisions explained
+
+**1. Why simulate, and why through the real Auditor**
+Collective Insights only means something with many riders, and PayCheck has none yet. A dataset of made-up *findings* would only test the aggregation. Instead the simulator makes up *what happened* (the km ridden, the minutes waited) and *what the screen showed* (possibly underpaid), and the real Auditor decides what's wrong, exactly as for a worker's screenshot. So a 171k-order run also stress-tests the Auditor: every planted issue must come out as the right finding kind, nothing unplanted may appear, and the Auditor must never claim more than was really taken. It claims 53–100%: GPS km are trimmed 3%, small gaps fall inside the margins, and for Zepto it can only claim the gap to the stated ₹20 minimum, not the extra per-order pay the card doesn't spell out.
+
+**2. Ground truth makes the analysis testable**
+Each planted issue records where, since when, and how much. The tests compare what the Collective reports against that list. The detected set must equal the planted set, with the right areas and start weeks, and the 2% noise must not show up. Without ground truth, "the dashboard shows a pattern" proves nothing. With it, a false positive or a missed pattern fails a test. Seeding (`random.Random(seed)`) makes it reproducible: the same seed gives the same city, byte for byte.
+
+**3. Anonymisation is a data design, not a filter at the end**
+The pool record is built *without* the things that identify someone: no worker id (a salted hash, only for counting distinct riders), no order id, no coordinates (an area name), no clock time (day + time-of-day slot). The salt sits in the database and is random per install. Without it you can't hash every Indian mobile number and look one up. With it you can, so the hash is pseudonymous, not anonymous, and the real protection is in what gets *reported*: **k-anonymity**, nothing about a group of fewer than 5 riders. A pattern that only 3 riders share could point at who they are, and it's too thin to be evidence anyway. `leave_pool()` works because the hash can be recomputed from the worker id with the salt.
+
+**4. Comparing the same riders before and after (composition effects)**
+"Average ₹/hour fell 18% after the rate cut" can be wrong both ways if *who* is riding changed: new riders who are slower, or the best riders leaving for another app. So the rate-change comparison only uses riders with at least 5 orders in the 28 days before **and** 5 in the 28 days after. The test adds 10 well-paid newcomers who only rode after the cut and checks they don't change the answer. It's a simple form of a paired / panel comparison.
+
+**5. Pooled rate, not an average of averages**
+₹/hour for a group is all their net pay over all their time. Averaging each rider's ₹/hour would let a rider with two lucky orders count as much as one with 500. Same rule as the Coach.
+
+**6. The right denominator**
+"Km undercounted on 42% of orders" needs the right "of". Only GPS-logged orders *can* show km_undercounted, so its rate is out of GPS-logged orders. Dividing by every order would make it look 25% smaller, and smaller again in areas where fewer riders use the logger, which would fake a difference between areas.
+
+**7. Concentration and onset, kept simple**
+A pattern is an area where a finding is on ≥5% of checks and at least 2× the rate in the rest of the platform. If no single area stands out but it's common everywhere (Zepto), it's reported platform-wide. The start week is a simple change-point search: try every split of the weekly series (at least two weeks on each side) and keep the one with the biggest jump, if the rate after is at least 3× the rate before. It's easy to explain to a union rep ("since the week of 17 Aug"), and the tests pin it to the planted dates.
+
+### Bugs / surprises and how they were fixed
+- **Withheld groups were counted twice.** A finding in too few riders was hidden for its area *and* for the platform-wide fallback, so "2 left out" for one thing. The k-anonymity test caught it. Now it's counted once per platform and finding kind.
+- **The simulator's bookkeeping got tangled.** My first version tracked "₹ taken" with a chain of `or`s that mixed amounts and flags. I rewrote it as before/after: compute the pay shown, apply the planted change, compute it again, and the difference is what was taken. Easier to read and obviously right.
+- **Consuming the queue broke two old tests.** They expected the rate-cut finding to wait as `new` in the collective queue. Now the Collective takes it at once and marks it `pooled`, so the tests were updated to say that, and they now also check that the pool record has no worker id.
+- **Fast enough without tricks.** I expected 171k Pydantic-validated audits to be slow. It takes about 4 seconds, so the tests run the full 200-rider city once per module instead of a smaller, less realistic one.
+
+### Interview questions
+<details><summary>Q: How do you test an analytics feature when there's no real data?</summary>
+Generate data with known answers. Plant specific effects with a recorded ground truth (where, when, how big), run the real pipeline on it, and assert the output matches the truth exactly: everything planted is found, in the right place and time, nothing else is, and noise stays below the threshold. Seed the generator so failures reproduce. Then be honest that the numbers come from your model of the world, not from the world.
+</details>
+
+<details><summary>Q: What's k-anonymity, and is hashing the user id enough?</summary>
+k-anonymity means any reported group contains at least k people, so no output points at fewer than k individuals. Hashing an id is pseudonymisation, not anonymisation: phone numbers are a small space, so an unsalted hash can be reversed by trying them all. A secret salt stops outsiders, but whoever holds the salt can still link records. So I minimise what's stored (area, day, slot; no ids, coordinates or times) and enforce k = 5 on everything reported.
+</details>
+
+<details><summary>Q: How would you measure the effect of a pay-rate change on earnings?</summary>
+Compare the same workers before and after, in a fixed window around the change, using pooled pay over pooled time (net of fuel). Same workers removes composition effects (newcomers, leavers). The next steps would be a control group, such as riders on an unchanged platform in the same weeks, as a difference-in-differences, to separate the cut from seasonality (monsoon, festivals).
+</details>
+
+<details><summary>Q: Why is the rate of a finding computed over GPS-logged orders only?</summary>
+The denominator has to be the orders where the finding was *possible*. km_undercounted can only be detected with a GPS log, so dividing by all orders understates it, and understates it more in areas where fewer riders use the logger. That creates fake differences between areas.
+</details>
+
+### Open items carried forward
+- [ ] "Against X% in other areas" includes other affected areas (Koramangala's comparison includes HSR). Could exclude areas that are themselves flagged.
+- [ ] Rate impact has no control group, so seasonality could look like a rate effect. Difference-in-differences against an unchanged platform is the next step.
+- [ ] Workers aren't told that their audits join the anonymised pool, and there's no LEAVE command yet (the method exists). Belongs with the Day 21 privacy work.
+- [ ] Nothing is shown to workers yet ("23 other riders in your area had this too"). The dashboard (Days 18–19) reads `scripts/collective.py --json`.
+- [ ] The simulator's pay model is illustrative, like the rate cards, so its ₹/hour numbers aren't real findings.
+
+---
+
+## Days 18–19 — The dashboard: a rider's page, collective evidence, agents live (2026-10-06)
+
+### What changed (files)
+- `dashboard/` (new): Next.js 16 app, TypeScript, plain CSS modules, no UI kit. `src/app/me` (rider's page + `strings.ts` in 4 languages + the `Meter`), `src/app/collective` (page + `AreaMap.tsx`), `src/app/live` (demo chat + agent log), `src/lib/api.ts` (types mirroring the API), `src/lib/format.ts` (₹ in Indian format, dates per language).
+- `src/paycheck/dashboard.py` (new): `/api/me` (page link → the rider's checks, complaints, clocks), `/api/collective` (cached per pool version), `/api/live` + `/api/live/stream` (server-sent events) and `/api/demo/*` (operator token).
+- `src/paycheck/trace.py` (new): the in-memory step log for the live view.
+- `orchestrator.py`: a `step()` at every decision; new **PAGE** intent; `clock_items()` and `latest_by_audit()` made public for the API; the local variable `step` renamed `rung` (it shadowed the new function).
+- `memory.py`: `page_links` table; link code shared with the shift link (`_new_link`, `_link_worker`). `collective.py`: `AreaStat` / `areas()` for the map. `config.py` + `.env.example`: `DASHBOARD_URL`, `DASHBOARD_TOKEN`, `COLLECTIVE_DB`. `main.py`: the router and CORS. `i18n.py`: PAGE in HELP and two new lines, in Hindi, Bengali and Kannada.
+- `tests/test_dashboard.py` (16). 574 → 590.
+
+### Commands used
+```bash
+npx create-next-app@latest dashboard --ts --app --eslint --no-tailwind --src-dir --use-npm
+npx tsc --noEmit && npx eslint src && npm run build      # in dashboard/
+uv run pytest -q                                         # 590 passed
+node scripts/validate_palette.js "<hexes>" --mode light  # the dataviz colour checker
+uv run --with playwright python shots.py                 # drove every page in Chromium, desktop + phone
+```
+
+### Concepts and decisions explained
+
+**1. The dashboard is only a view**
+All logic stays in Python, behind the same Memory and Orchestrator the bot uses. The Next.js app fetches JSON and draws it. One source of truth, one test suite for the rules (pytest), and the dashboard can be replaced without touching anything that decides money. The worker page even reuses the Orchestrator's own deadline code (`clock_items()`), so the page and the chat can never disagree about a date.
+
+**2. Three audiences, three kinds of access**
+A rider's page is private: a bearer secret in the URL `#fragment` (browsers never send fragments to servers, so it stays out of logs and Referer headers), stored only as a SHA-256 hash, and a new link revokes the old one. It's a separate table from the shift link, because "give me my page" shouldn't silently turn off GPS logging. The collective view is public because it's built only from data that's already anonymised and k-thresholded, so there's nothing to protect. The live view shows message text, so it needs an operator token. Without `DASHBOARD_TOKEN` it's off, not open: fail closed.
+
+**3. Streaming agent steps: server-sent events read with fetch**
+The live view needs the server to push. SSE is plain HTTP, one direction, and reconnects easily, which is all this needs (WebSockets would be two-way, which isn't needed). The browser's `EventSource` can't send headers, so the token would have to go in the URL and land in logs. Reading the stream with `fetch` + a stream reader lets the token travel in `Authorization`. The server side is a generator that polls a thread-safe ring buffer. The bot runs in worker threads (the WhatsApp webhook), so a lock-guarded deque plus "give me steps after id N" is simpler and safer than passing events between threads and the event loop. A comment line every ~15 s keeps proxies from closing a quiet connection.
+
+**4. Tracing without leaking**
+Each message is a "run" (a `ContextVar`, so nested agent calls know which run they're in without passing it around). Steps carry no worker id: a 6-hex tag hashed with a random salt that changes on restart, so the tag can't be matched to a phone number. Steps outside a message (scripts, tests) are dropped. Only the last 500 are kept, in memory: it's a demo window, not an audit log.
+
+**5. Colour that survives colour-blindness**
+I ran the palette checker instead of trusting my eye. Two findings changed the design. My brand red and green are **indistinguishable for protanopes** (ΔE 2), so "pattern found" is a ▲ shape plus words, never red alone. My first 5-step green ramp had adjacent steps too close (ΔE 11.6), so it became 4 steps (ΔE ≥ 15). The light steps are under 3:1 contrast on paper, so every stop has a dark outline and the same numbers appear in text (tooltip, pattern list, table). In the live view each agent is a letter, and the dark vs yellow discs say "code decides" vs "a model writes", with the words beside them.
+
+**6. A schematic, not a map**
+Map tiles would mean a third-party server learning who looks at which area, an API key, and lots of visual noise. The areas are drawn at their real positions as a transit-style schematic: stop size = riders, fill = net ₹/hour, joined to their nearest neighbours. Labels are placed by a small greedy algorithm: biggest stops first, each label tries right, left, above and below, and takes the spot that overlaps the fewest stops and labels already placed. The first version with hand-picked sides collided in the dense Koramangala–BTM–Jayanagar cluster.
+
+**7. Quantile bins and why they merged**
+The map's colour bins are the quartiles of ₹/hour across areas. In the simulation every area earns ₹58–63, so rounding the edges to ₹5 made them all ₹60 ("₹60–₹60" in the legend). Now the edges are to the rupee and equal edges merge, so the legend never shows an empty or impossible bin. With real data the spread would be wider.
+
+**8. One moving thing**
+The amount owed rolls up once, like a fare meter, then stops. It's skipped for "reduce motion", and screen readers get the final figure at once (the animated number is `aria-hidden`). Everything else is still. On a worker's phone in the sun the page is light, high-contrast, and in their script (Anek, one type family with Latin, Devanagari, Bengali and Kannada).
+
+### Bugs / surprises and how they were fixed
+- **`scrollIntoView()` returns a Promise in new Chromium.** My one-line effect `useEffect(() => end.current?.scrollIntoView(...))` returned it, React treated it as a cleanup function, and the live page crashed with "destroy is not a function". Braces around the body fixed it. Lesson: never use an expression-bodied arrow for `useEffect`.
+- **Next 16's lint rule against `setState` in an effect.** Reading the URL fragment or sessionStorage in `useEffect` and then setting state was flagged (it causes an extra render and a server/client mismatch). `useSyncExternalStore` is the right tool for reading browser-only values: a server snapshot (`undefined`/`null`) and a client one, with no mismatch.
+- **Wrong test expectation, right code.** I expected Auditor → Explainer → Collective. The trace showed Auditor → Collective → Explainer, which is the real order in `_confirm`. The tracer caught my own wrong mental model.
+- **Sharing one Orchestrator between WhatsApp and the dashboard** would have shared one SQLite connection across threads without a common lock. I reverted it: each part opens its own connection and SQLite handles the two, like the shift logger.
+- **Doubled full stops** in trace lines ("not set.. Waiting"): the reason already ended with one.
+
+### Interview questions
+<details><summary>Q: How do you give someone access to a private page without accounts or passwords?</summary>
+A capability URL: a long random token in the link, sent over a channel they already control (their WhatsApp). Put it in the `#fragment` so browsers never send it to the server or leak it in Referer headers. The page reads it and sends it as a Bearer header. Store only its hash, so a database leak doesn't open anyone's page. Let a new link revoke the old one. And give each capability its own token (page vs GPS logging), so revoking one doesn't break the other.
+</details>
+
+<details><summary>Q: SSE, WebSockets or polling for a live view?</summary>
+Here the server pushes and the client never sends anything on the channel, so SSE fits: plain HTTP, works through proxies, simple reconnect. WebSockets add two-way framing nobody needs. Polling would work but adds latency or load. One catch: `EventSource` can't set headers, so to keep a token out of the URL I read the SSE stream with `fetch`. There's also a `/api/live?after=N` polling endpoint as a fallback and for tests.
+</details>
+
+<details><summary>Q: How did you make the charts accessible?</summary>
+Colour is never the only channel. Patterns are a ▲ shape plus words. Before vs after are hollow vs filled dots. Agents are letters. The palette was checked with a script for colour-vision deficiency, not eyeballed, and that caught a red/green pair that's identical for protanopes. Every mark has a text equivalent (tooltip, list, visually hidden table header). The map's stops are keyboard-focusable buttons with labels, and motion respects `prefers-reduced-motion`.
+</details>
+
+<details><summary>Q: Why keep the business logic out of the frontend?</summary>
+Money and legal deadlines must be computed in one place, tested once, and shown the same everywhere: the chat, the page, the brief. The page calls the same `clock_items()` the bot uses. The frontend formats and draws; it never decides who is owed what.
+</details>
+
+### Open items carried forward
+- [ ] Map labels are small at phone width (the SVG scales down). The pattern list carries the same facts in readable text; a phone-specific label size would need the placement to account for it.
+- [ ] The worker page is read-only. Approving a draft (SEND) still happens in the chat, on purpose, so there's one approval path.
+- [ ] `/collective` loads the whole pool into memory once per change (0.8 s for 171k records). Fine now; a real deployment would aggregate in SQL or incrementally.
+- [ ] The live view's steps are lost on restart (by design). If organisers want history, that's a separate, consented log.
+- [ ] Deploy (Day 20): the dashboard and API on two origins, `DASHBOARD_URL` set for CORS and the PAGE link.
+
+---
+
 <!-- Template for the next days:
 
 ## Day N — <title> (<date>)

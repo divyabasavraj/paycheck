@@ -122,7 +122,7 @@ def test_full_journey_survives_restarts(db, vision):
     history = send(bot, text="HISTORY").text
     assert "5 screenshots" in history and "₹767" in history  # 600 + 150 + 17, nothing double-counted
     assert "rate cut" in history  # Blinkit: paid right, but less than before
-    assert [q.finding.kind for q in bot.memory.queued("collective")] == ["rate_cut"]
+    assert [q.finding.kind for q in bot.memory.queued("collective", status="pooled")] == ["rate_cut"]
 
     # Appeal the newest underpayment, approve it, then the server restarts.
     drafted = send(bot, text="APPEAL")

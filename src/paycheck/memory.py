@@ -5,7 +5,8 @@ the process: the screenshot read waiting for the worker's YES, their language, e
 they confirmed, findings queued for the agent that acts on them (Advocate, Collective), and
 the appeals they approved, with the date each was filed so its deadlines can be tracked, the
 rate cards they sent from their own app (Day 10), the trips their phone logged (Day 12), and
-every order screen they confirmed (Day 14: the Coach needs each order's pay).
+every order screen they confirmed (Day 14: the Coach needs each order's pay), and the
+anonymised pool Collective Insights reads (Day 17).
 
 SQLite because it's one file, needs no server, and survives a restart. Stored objects are
 the same Pydantic models the agents use, saved as JSON, so nothing is re-parsed by hand.
@@ -23,6 +24,7 @@ from pydantic import BaseModel
 
 from paycheck.advocate import Appeal
 from paycheck.auditor import AuditReport, Finding, RateCard
+from paycheck.collective import Contribution
 from paycheck.evidence import EvidenceResult
 from paycheck.gps import Event, Point
 from paycheck.schemas import Order
@@ -82,6 +84,11 @@ CREATE TABLE IF NOT EXISTS shift_links (
     token_hash TEXT NOT NULL UNIQUE,  -- sha256 of the link's secret: a leaked database opens no one's trips
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS page_links (
+    worker_id TEXT PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,  -- the worker's own dashboard page (Day 18); same rules as shift links
+    created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS shift_consent (
     worker_id TEXT PRIMARY KEY,
     version INTEGER NOT NULL,  -- which consent text they agreed to
@@ -94,6 +101,15 @@ CREATE TABLE IF NOT EXISTS gps_points (
     lon REAL NOT NULL,
     accuracy REAL,
     PRIMARY KEY (worker_id, t)  -- a batch the phone sends again is stored once
+);
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pool (
+    id INTEGER PRIMARY KEY,
+    rider TEXT NOT NULL,  -- salted hash of the worker id, only to count distinct riders
+    contribution TEXT NOT NULL  -- Contribution JSON: area, day, slot, pay, time, findings; no ids or places
 );
 CREATE TABLE IF NOT EXISTS gps_events (
     worker_id TEXT NOT NULL,
@@ -231,19 +247,63 @@ class Memory:
         found = [Order.model_validate_json(o) for (o,) in rows]
         return [o for o in found if since is None or o.completed_at >= since]
 
+    # --- The Collective's pool: no worker ids, only a salted hash to count riders ---
+
+    def pseudonym(self, worker_id: str) -> str:
+        """The same worker always gets the same hash; without this database's salt it can't be
+        recomputed from a phone number (there are few enough numbers to try them all)."""
+        row = self.db.execute("SELECT value FROM meta WHERE key = 'pool_salt'").fetchone()
+        if row is None:
+            with self.db:
+                self.db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('pool_salt', ?)", (secrets.token_hex(16),))
+            row = self.db.execute("SELECT value FROM meta WHERE key = 'pool_salt'").fetchone()
+        return hashlib.sha256(f"{row[0]}:{worker_id}".encode()).hexdigest()[:16]
+
+    def add_to_pool(self, contributions: list[Contribution]) -> None:
+        with self.db:
+            self.db.executemany("INSERT INTO pool (rider, contribution) VALUES (?, ?)",
+                                [(c.rider, c.model_dump_json()) for c in contributions])
+
+    def pool(self) -> list[Contribution]:
+        return [Contribution.model_validate_json(c) for (c,) in self.db.execute("SELECT contribution FROM pool ORDER BY id")]
+
+    def pool_version(self) -> int:
+        """Changes whenever the pool does, so a report built from it can be cached."""
+        row = self.db.execute("SELECT COALESCE(MAX(id), 0) * 1000003 + COUNT(*) FROM pool").fetchone()
+        return row[0]
+
+    def leave_pool(self, worker_id: str) -> int:
+        """Take a worker's contributions back out. Returns how many there were."""
+        with self.db:
+            return self.db.execute("DELETE FROM pool WHERE rider = ?", (self.pseudonym(worker_id),)).rowcount
+
     # --- The shift logger: a private link, consent, and the trips the phone logged ---
 
     def new_shift_link(self, worker_id: str) -> str:
         """A fresh secret for the worker's shift-logger link. Any older link stops working."""
+        return self._new_link("shift_links", worker_id)
+
+    def shift_worker(self, token: str) -> str | None:
+        return self._link_worker("shift_links", token)
+
+    def new_page_link(self, worker_id: str) -> str:
+        """A fresh secret for the worker's dashboard page. Separate from the shift link, so
+        sending one never turns the other off."""
+        return self._new_link("page_links", worker_id)
+
+    def page_worker(self, token: str) -> str | None:
+        return self._link_worker("page_links", token)
+
+    def _new_link(self, table: str, worker_id: str) -> str:
         token = secrets.token_urlsafe(24)
         with self.db:
             self._worker(worker_id)
-            self.db.execute("INSERT OR REPLACE INTO shift_links (worker_id, token_hash, created_at) VALUES (?, ?, ?)",
+            self.db.execute(f"INSERT OR REPLACE INTO {table} (worker_id, token_hash, created_at) VALUES (?, ?, ?)",
                             (worker_id, _hash(token), datetime.now(UTC).isoformat()))
         return token
 
-    def shift_worker(self, token: str) -> str | None:
-        row = self.db.execute("SELECT worker_id FROM shift_links WHERE token_hash = ?", (_hash(token),)).fetchone()
+    def _link_worker(self, table: str, token: str) -> str | None:
+        row = self.db.execute(f"SELECT worker_id FROM {table} WHERE token_hash = ?", (_hash(token),)).fetchone()
         return row[0] if row else None
 
     def consent(self, worker_id: str) -> int | None:

@@ -10,7 +10,7 @@ Rule: one day per session. Finish the day, tick it, stop. Continue only when tol
 **Not a hackathon entry any more (decided 2026-10-03).** PayCheck continues as a personal/portfolio project: no Nebius requirement, no Devpost submission. Dev and demo stay on NVIDIA build (any OpenAI-compatible provider works via `.env`).
 
 **Compressed plan: finish by Oct 10, about two days per session.**
-Oct 4: Days 13 + 14 (done Oct 5, a day late) · Oct 5: Days 16 + 17 · Oct 6: Days 18 + 19 · Oct 7: Day 20 (deploy + phone tests) · Oct 8: Days 21 + 22 · Oct 9: Day 23 (demo video) · Oct 10: Day 24 (portfolio write-up, final review). Day 15 is folded into the others; Day 25 isn't needed.
+Oct 4: Days 13 + 14 (done Oct 5, a day late) · Oct 5: Days 16 + 17 (done Oct 6, a day late) · Oct 6: Days 18 + 19 (done Oct 6, with 16 + 17: back on plan) · Oct 7: Day 20 (deploy + phone tests) · Oct 8: Days 21 + 22 · Oct 9: Day 23 (demo video) · Oct 10: Day 24 (portfolio write-up, final review). Day 15 is folded into the others; Day 25 isn't needed.
 
 ## Week 1 — Foundation: screenshot in → underpayment out
 - [x] **Day 1** — Repo setup (Python/FastAPI, git, MIT license, README stub, .env). Verify Nebius Token Factory + Nemotron model IDs with a "hello" call. Define data schemas (Order, Payout, Deduction, Incentive).
@@ -56,10 +56,14 @@ Oct 4: Days 13 + 14 (done Oct 5, a day late) · Oct 5: Days 16 + 17 · Oct 6: Da
 - [ ] **Day 15** — Buffer / bug fixes / polish bot UX.
 
 ## Week 4 — Collective power + dashboard
-- [ ] **Day 16** — Simulated dataset: ~200 riders, realistic pay patterns incl. hidden underpayment.
-- [ ] **Day 17** — **Collective Insights agent**: anonymized aggregation, pattern detection; turns `rule_change` findings into zone-level evidence (e.g. "₹/hour down 18% since rate change").
-- [ ] **Day 18** — Next.js dashboard: worker view (audits, appeals).
-- [ ] **Day 19** — Dashboard: collective map + live "agents thinking" view for the demo.
+- [x] **Day 16** — Simulated dataset: ~200 riders, realistic pay patterns incl. hidden underpayment.
+  - ✅ (done Oct 6) `simulate.py`: 200 Bengaluru riders, 12 weeks (6 Jul – 27 Sep), ~171k orders, each through the **real Auditor** (with the trip the phone would log for the 3 in 4 who use the shift logger). Seeded. Four planted issues with ground truth: Swiggy caps the wait at 10 min in Koramangala + HSR from 17 Aug (only GPS shows it), Zomato's map undercounts km in Whitefield + Marathahalli, Zepto pays below its minimum from 7 Sep, and 2% background noise. The Auditor claims 53–100% of what was really taken, never more. `scripts/simulate.py` → `data/simulated.db`.
+- [x] **Day 17** — **Collective Insights agent**: anonymized aggregation, pattern detection; turns `rule_change` findings into zone-level evidence (e.g. "₹/hour down 18% since rate change").
+  - ✅ (done Oct 6) `collective.py`: an anonymised pool (salted hash per rider, area + day + time slot only, no ids or coordinates; nothing shown for fewer than **5 riders**). **Rate changes:** net ₹/hour after fuel 28 days before vs after a new card, same riders on both sides, per area (Blinkit's illustrative cut: ₹79 → ₹49/h, −38%). **Patterns:** a violation concentrated in an area (≥5% of checks, ≥2× the rest of the platform), or platform-wide, with the week it started. Finds exactly the four planted patterns with the right start weeks, not the noise. `brief()` writes the evidence in plain English; `scripts/collective.py [--json]`. Every confirmed audit now joins the pool (collective queue → `pooled`); `Memory.leave_pool()` takes a worker's out. 574 tests.
+- [x] **Day 18** — Next.js dashboard: worker view (audits, appeals).
+  - ✅ (done Oct 6) `dashboard/` (Next.js 16, no UI kit). `/me`: the rider's own page from a private link (**PAGE** in the bot, secret in the #fragment, only its hash stored, separate from the shift link): amount owed as a fare meter, each complaint's ladder as a route, deadline dates, every check. In Hindi, Bengali and Kannada (hand-translated); the finding details and the complaint stay English. API in `src/paycheck/dashboard.py` (`/api/me`), CORS for the dashboard's origin only.
+- [x] **Day 19** — Dashboard: collective map + live "agents thinking" view for the demo.
+  - ✅ (done Oct 6) `/collective` (public: anonymised, k ≥ 5): Bengaluru areas as a transit-style schematic (stop size = riders, green = net ₹/hour, ▲ = pattern; no map tiles), the patterns with here-vs-elsewhere bars and start week, a before/after dumbbell per area for the Blinkit cut, and the evidence brief to copy. `/live` (operator token): a demo chat that runs the real agents on mock screens, beside every agent's step streamed as server-sent events (`trace.py`: in-memory, salted rider tags, no ids). Checked in a real browser at desktop and phone width. 590 tests.
 - [ ] **Day 20** — Deploy (backend + dashboard), secrets, smoke test on a real phone (WhatsApp live test + GPS shift logger).
 
 ## Week 5 — Ship

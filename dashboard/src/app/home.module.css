@@ -1,0 +1,40 @@
+.page {
+  padding-top: 48px;
+  padding-bottom: 64px;
+  display: grid;
+  gap: 20px;
+}
+
+.title {
+  max-width: 18ch;
+  font-size: clamp(2.4rem, 7vw, 4.5rem);
+  font-weight: 800;
+  font-stretch: 70%;
+  line-height: 1;
+}
+
+.lede {
+  max-width: 60ch;
+  font-size: 1.2rem;
+}
+
+.views {
+  list-style: none;
+  padding: 0;
+  margin: 24px 0 0;
+  display: grid;
+  gap: 0;
+  border-top: 2px solid var(--ink);
+  max-width: 760px;
+}
+
+.views li {
+  padding: 18px 0;
+  border-bottom: 1px solid var(--line);
+  display: grid;
+  gap: 4px;
+}
+
+.views h2 {
+  font-size: 1.35rem;
+}

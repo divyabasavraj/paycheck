@@ -33,6 +33,14 @@ class Settings(BaseSettings):
     # Phones only share GPS with https pages, so on a phone this is the tunnel or deploy URL.
     public_url: str = "http://localhost:8000"
 
+    # The dashboard (Days 18-19): where workers open their own page (the PAGE link), the operator
+    # token for the live "agents thinking" view and the demo sender (unset = both are off), and
+    # which database's pool the collective view reads (empty = the main one; the simulated city
+    # is data/simulated.db).
+    dashboard_url: str = "http://localhost:3000"
+    dashboard_token: str = ""
+    collective_db: str = ""
+
     # The Coach's fuel cost (Day 14): petrol about ₹103/L in Bengaluru, a commuter bike about
     # 40-45 km/L, so about ₹2.50 a km. An EV rider would set this much lower.
     fuel_cost_per_km: Decimal = Decimal("2.50")

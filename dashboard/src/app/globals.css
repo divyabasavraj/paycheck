@@ -1,0 +1,136 @@
+/* Colours from a Bengaluru auto-rickshaw: green body, yellow hood, on a cool paper. */
+:root {
+  --green: #1e5a3a;
+  --green-deep: #133b26;
+  --green-soft: #e3ece5;
+  --yellow: #f3c623;
+  --paper: #f5f6f1;
+  --surface: #ffffff;
+  --ink: #17201b;
+  --muted: #5b675f;
+  --line: #d6dbd2;
+  --red: #b8322a;
+  --red-soft: #f8e3df;
+
+  /* ₹/hour on the map: one hue, light to dark (checked: adjacent steps ΔE ≥ 15, also for protan).
+     Light steps are below 3:1 on paper, so every stop has a dark outline and a table beside it.
+     Red and green are the same to a protan eye (ΔE 2): red is never the only sign of anything. */
+  --seq-1: #c3dcc9;
+  --seq-2: #7db08d;
+  --seq-3: #3b7f55;
+  --seq-4: #154a2c;
+
+  --font: var(--font-latin), var(--font-devanagari), var(--font-bangla), var(--font-kannada), system-ui, sans-serif;
+  --radius: 6px;
+  --gutter: clamp(16px, 4vw, 40px);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 17px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  line-height: 1.1;
+  font-weight: 700;
+  font-stretch: 80%;
+}
+
+h1 {
+  font-size: clamp(2rem, 5vw, 3rem);
+}
+
+h2 {
+  font-size: 1.6rem;
+}
+
+h3 {
+  font-size: 1.15rem;
+  font-stretch: 90%;
+}
+
+p {
+  margin: 0;
+}
+
+a {
+  color: var(--green);
+  text-underline-offset: 3px;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 3px solid var(--yellow);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px var(--ink);
+}
+
+.wrap {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 0 var(--gutter);
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.small {
+  font-size: 0.875rem;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.notice {
+  padding: 14px 16px;
+  border-left: 4px solid var(--yellow);
+  background: var(--surface);
+  max-width: 60ch;
+}
+
+.notice.error {
+  border-left-color: var(--red);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

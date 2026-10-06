@@ -1,4 +1,5 @@
-"""The PayCheck server: a health check, the WhatsApp webhook and the shift logger (/shift).
+"""The PayCheck server: a health check, the WhatsApp webhook, the shift logger (/shift) and the
+dashboard's API (/api, for the Next.js app in dashboard/).
 
 Run: uv run uvicorn paycheck.main:app --port 8000
 """
@@ -8,9 +9,10 @@ import logging
 from functools import cache
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 
-from paycheck import shift
+from paycheck import dashboard, shift
 from paycheck.channel import Seen, respond
 from paycheck.config import settings
 from paycheck.memory import Memory
@@ -21,7 +23,11 @@ logging.basicConfig(level=logging.INFO)
 app = FastAPI(title="PayCheck", description="AI union rep for gig workers")
 seen = Seen()
 app.include_router(shift.router)
+app.include_router(dashboard.router)
 app.mount("/shift", shift.app, name="shift")
+# The dashboard runs on its own origin (Next.js); only it may call the API from a browser.
+app.add_middleware(CORSMiddleware, allow_origins=[settings.dashboard_url.rstrip("/")],
+                   allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
 
 
 @cache

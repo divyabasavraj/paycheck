@@ -1,0 +1,243 @@
+.page {
+  padding-top: 28px;
+  padding-bottom: 64px;
+}
+
+.tokenForm {
+  max-width: 560px;
+  display: grid;
+  gap: 12px;
+}
+
+.row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.row input,
+.row select {
+  flex: 1 1 200px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 2px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.primary,
+.secondary,
+.quick button {
+  border: 2px solid var(--ink);
+  border-radius: var(--radius);
+  padding: 8px 14px;
+  font-weight: 600;
+}
+
+.primary {
+  background: var(--yellow);
+}
+
+.secondary {
+  background: var(--surface);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: progress;
+}
+
+.grid {
+  display: grid;
+  gap: 40px;
+}
+
+@media (min-width: 960px) {
+  .grid {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    align-items: start;
+  }
+
+  .chatCol {
+    position: sticky;
+    top: 16px;
+  }
+}
+
+.chatCol,
+.logCol {
+  display: grid;
+  gap: 12px;
+}
+
+.phone {
+  background: var(--green);
+  border-radius: 18px;
+  padding: 10px;
+}
+
+.chat {
+  list-style: none;
+  margin: 0;
+  padding: 12px;
+  background: var(--green-soft);
+  border-radius: 10px;
+  height: min(52vh, 460px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chat li {
+  max-width: 88%;
+  padding: 8px 11px;
+  border-radius: 10px;
+  white-space: pre-wrap;
+  font-size: 0.92rem;
+  line-height: 1.4;
+}
+
+.fromRider {
+  align-self: flex-end;
+  background: var(--yellow);
+}
+
+.fromBot {
+  align-self: flex-start;
+  background: var(--surface);
+}
+
+.chat li.hint {
+  align-self: center;
+  color: var(--muted);
+  background: none;
+}
+
+.controls {
+  display: grid;
+  gap: 8px;
+}
+
+.controls form {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.controls label {
+  font-weight: 600;
+}
+
+.quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.quick button {
+  background: var(--surface);
+  padding: 4px 10px;
+  font-size: 0.85rem;
+  border-width: 1.5px;
+}
+
+.logHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  border-bottom: 2px solid var(--ink);
+  padding-bottom: 8px;
+}
+
+.status {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.status::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-right: 6px;
+  background: var(--muted);
+}
+
+.status[data-status="live"]::before {
+  background: var(--green);
+  box-shadow: 0 0 0 3px var(--green-soft);
+}
+
+.empty {
+  margin-top: 8px;
+}
+
+.runs,
+.steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.runs {
+  display: grid;
+  gap: 20px;
+}
+
+.run {
+  display: grid;
+  gap: 8px;
+}
+
+.runHead {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.steps {
+  border-left: 3px solid var(--line);
+  margin-left: 13px;
+  display: grid;
+  gap: 10px;
+  padding: 2px 0;
+}
+
+.step {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 10px;
+  margin-left: -15px;
+  font-size: 0.95rem;
+  line-height: 1.4;
+}
+
+/* Each agent a letter in a disc; the dark ones are where code decides, the yellow ones where a model writes. */
+.badge {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  font-size: 0.85rem;
+  background: var(--surface);
+  border: 2px solid var(--ink);
+}
+
+.step[data-agent="auditor"] .badge,
+.step[data-agent="collective"] .badge,
+.step[data-agent="coach"] .badge {
+  background: var(--green);
+  color: #fff;
+  border-color: var(--green);
+}
+
+.step[data-agent="evidence"] .badge,
+.step[data-agent="explainer"] .badge,
+.step[data-agent="advocate"] .badge,
+.step[data-agent="voice"] .badge {
+  background: var(--yellow);
+}

@@ -127,8 +127,20 @@ def slot_of(at: datetime) -> str:
     return next(name for name, start, end in SLOTS if start <= hour < end)
 
 
-def coach(events: list[Event], points: list[Point], orders: list[Order], fuel_per_km: Decimal,
-          zones: list[Zone] | None = None, radius_m: float = 3000) -> CoachReport:
+class Span(BaseModel):
+    """One delivered order's share of a shift: the time and km it cost, where and when it came from."""
+
+    trip: Trip
+    order: Order | None  # None: no pay screenshot for this trip
+    seconds: int
+    km: Decimal
+    zone: str
+    slot: str
+
+
+def spans(events: list[Event], points: list[Point], orders: list[Order],
+          zones: list[Zone] | None = None, radius_m: float = 3000) -> list[Span]:
+    """Every delivered trip, with the time from the previous delivery (or the shift start) to its own."""
     if zones is None:
         zones, radius_m = load_zones()
     track = gps.clean(points)
@@ -138,10 +150,7 @@ def coach(events: list[Event], points: list[Point], orders: list[Order], fuel_pe
         if t := match_trip(o, all_trips):
             paid[t.trip_id] = o
 
-    total = Bucket(name="total")
-    slots = {name: Bucket(name=name) for name, _, _ in SLOTS}
-    areas: dict[str, Bucket] = {}
-    unpaid = 0
+    found = []
     for shift in gps.shifts(events, points):
         free_from = shift.started_at
         delivered = sorted((t for t in shift.trips if t.status == "delivered" and t.delivered_at),
@@ -149,15 +158,25 @@ def coach(events: list[Event], points: list[Point], orders: list[Order], fuel_pe
         for t in delivered:
             start = min(free_from, t.accepted_at or free_from)  # batched orders overlap: start no later than accepted
             free_from = max(free_from, t.delivered_at)
-            if t.trip_id not in paid:
-                unpaid += 1
-                continue
             seconds, km = _span(track, start, t.delivered_at)
-            fuel = (km * fuel_per_km).quantize(Decimal("0.01"))
-            pay = paid[t.trip_id].total_pay
-            for bucket in (total, slots[slot_of(t.accepted_at or t.delivered_at)],
-                           areas.setdefault(name := zone_of(t.restaurant, zones, radius_m), Bucket(name=name))):
-                bucket.add(seconds, km, pay, fuel)
+            found.append(Span(trip=t, order=paid.get(t.trip_id), seconds=seconds, km=km,
+                              zone=zone_of(t.restaurant, zones, radius_m), slot=slot_of(t.accepted_at or t.delivered_at)))
+    return found
+
+
+def coach(events: list[Event], points: list[Point], orders: list[Order], fuel_per_km: Decimal,
+          zones: list[Zone] | None = None, radius_m: float = 3000) -> CoachReport:
+    total = Bucket(name="total")
+    slots = {name: Bucket(name=name) for name, _, _ in SLOTS}
+    areas: dict[str, Bucket] = {}
+    unpaid = 0
+    for s in spans(events, points, orders, zones, radius_m):
+        if s.order is None:
+            unpaid += 1
+            continue
+        fuel = (s.km * fuel_per_km).quantize(Decimal("0.01"))
+        for bucket in (total, slots[s.slot], areas.setdefault(s.zone, Bucket(name=s.zone))):
+            bucket.add(s.seconds, s.km, s.order.total_pay, fuel)
 
     return CoachReport(fuel_per_km=fuel_per_km, total=total, unpaid=unpaid,
                        by_slot=[b for b in slots.values() if b.orders],

@@ -1,0 +1,230 @@
+.main {
+  max-width: 640px;
+  margin: 0 auto;
+  min-height: 100vh;
+  background: var(--paper);
+}
+
+.top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  background: var(--green);
+  color: #fff;
+}
+
+.mark {
+  font-weight: 800;
+  font-stretch: 75%;
+  font-size: 1.4rem;
+}
+
+.lang {
+  font-size: 0.9rem;
+  opacity: 0.85;
+}
+
+.pad {
+  margin: 24px 16px;
+}
+
+/* The fare meter: the one loud thing on the page. */
+.meter {
+  background: var(--yellow);
+  color: var(--ink);
+  padding: 20px 16px 22px;
+  border-bottom: 3px solid var(--ink);
+}
+
+.meterLabel {
+  font-weight: 600;
+}
+
+.amount {
+  font-size: clamp(3.5rem, 18vw, 5.5rem);
+  font-weight: 800;
+  font-stretch: 70%;
+  line-height: 1;
+  margin-top: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.lost {
+  margin-top: 12px;
+  font-size: 0.95rem;
+  max-width: 52ch;
+}
+
+.body {
+  padding: 24px 16px 40px;
+  display: grid;
+  gap: 32px;
+}
+
+.gap {
+  margin-top: 12px;
+}
+
+.complaint {
+  display: grid;
+  gap: 12px;
+}
+
+.complaint h3 {
+  margin-top: 8px;
+}
+
+/* The complaint ladder as a route: stops on a line, the current one filled. */
+.route {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  position: relative;
+}
+
+.route::before {
+  content: "";
+  position: absolute;
+  top: 9px;
+  left: 16.6%;
+  right: 16.6%;
+  height: 4px;
+  background: var(--line);
+}
+
+.route li {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  text-align: center;
+  font-size: 0.9rem;
+  color: var(--muted);
+  padding: 0 4px;
+}
+
+.stop {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 4px solid var(--line);
+}
+
+.passed {
+  color: var(--ink);
+}
+
+.passed .stop {
+  border-color: var(--green);
+  background: var(--green);
+}
+
+.here {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.here .stop {
+  border-color: var(--ink);
+  background: var(--yellow);
+}
+
+.clocks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+
+.clocks li {
+  display: grid;
+  gap: 2px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.clocks strong {
+  font-weight: 700;
+}
+
+.when {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.late strong {
+  color: var(--red);
+}
+
+.late .when::before {
+  content: "⚠ ";
+}
+
+.letter summary,
+.details summary {
+  cursor: pointer;
+  color: var(--green);
+  font-weight: 600;
+}
+
+.letter pre {
+  white-space: pre-wrap;
+  font: inherit;
+  font-size: 0.95rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 14px;
+  margin: 10px 0 0;
+}
+
+.checks {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  border-top: 2px solid var(--ink);
+}
+
+.check {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+  display: grid;
+  gap: 8px;
+}
+
+.checkHead {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.owedTag,
+.okTag {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.owedTag {
+  color: var(--red);
+}
+
+.okTag {
+  color: var(--green);
+}
+
+.findings {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.details ul {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  font-size: 0.9rem;
+  display: grid;
+  gap: 6px;
+}
