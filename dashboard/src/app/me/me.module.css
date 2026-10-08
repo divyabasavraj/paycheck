@@ -29,6 +29,17 @@
   margin: 24px 16px;
 }
 
+.retry {
+  margin-top: 12px;
+  min-height: 48px; /* a thumb-sized target on a rider's phone */
+  padding: 0 20px;
+  background: var(--ink);
+  color: var(--paper, #fff);
+  border: 0;
+  border-radius: 6px;
+  font-weight: 600;
+}
+
 /* The fare meter: the one loud thing on the page. */
 .meter {
   background: var(--yellow);

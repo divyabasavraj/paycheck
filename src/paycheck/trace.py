@@ -7,7 +7,9 @@ they happen, so a demo audience can see that the arithmetic is code and the mode
 
 Steps live in memory, the last MAX_STEPS of them; nothing here is a record anyone relies on.
 They never carry a worker's id or phone number: the run shows a short tag, hashed with a salt
-that changes on every restart, so it can't be looked up from a phone number.
+that changes on every restart, so it can't be looked up from a phone number. A worker's own
+words can still hold one ("call me on 98765 43210"), so every step's text and data go through
+redact.py first (Day 21).
 Messages are handled in worker threads (the WhatsApp webhook) and read by an async stream, so
 the buffer is guarded by a lock and readers poll for steps newer than the last one they saw.
 """
@@ -21,6 +23,8 @@ from datetime import UTC, datetime
 from itertools import count
 
 from pydantic import BaseModel, Field
+
+from paycheck.redact import redact, redact_value
 
 MAX_STEPS = 500
 
@@ -58,7 +62,7 @@ class Tracer:
             return
         with self._lock:
             self._steps.append(Step(id=next(self._ids), at=datetime.now(UTC), run=run[0], rider=run[1],
-                                    agent=agent, text=text, data=data))
+                                    agent=agent, text=redact(text), data=redact_value(data)))
 
     def since(self, after: int = 0) -> list[Step]:
         with self._lock:

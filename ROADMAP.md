@@ -10,7 +10,7 @@ Rule: one day per session. Finish the day, tick it, stop. Continue only when tol
 **Not a hackathon entry any more (decided 2026-10-03).** PayCheck continues as a personal/portfolio project: no Nebius requirement, no Devpost submission. Dev and demo stay on NVIDIA build (any OpenAI-compatible provider works via `.env`).
 
 **Compressed plan: finish by Oct 10, about two days per session.**
-Oct 4: Days 13 + 14 (done Oct 5, a day late) · Oct 5: Days 16 + 17 (done Oct 6, a day late) · Oct 6: Days 18 + 19 (done Oct 6, with 16 + 17: back on plan) · Oct 7: Day 20 (deploy + phone tests) · Oct 8: Days 21 + 22 · Oct 9: Day 23 (demo video) · Oct 10: Day 24 (portfolio write-up, final review). Day 15 is folded into the others; Day 25 isn't needed.
+Oct 4: Days 13 + 14 (done Oct 5, a day late) · Oct 5: Days 16 + 17 (done Oct 6, a day late) · Oct 6: Days 18 + 19 (done Oct 6, with 16 + 17: back on plan) · Oct 7: Day 20 (deploy + phone tests; still open: waits on the Meta account and a phone session) · Oct 8: Days 21 + 22 (done Oct 8) · Oct 9: Day 23 (demo video) · Oct 10: Day 24 (portfolio write-up, final review). Day 15 is folded into the others; Day 25 isn't needed.
 
 ## Week 1 — Foundation: screenshot in → underpayment out
 - [x] **Day 1** — Repo setup (Python/FastAPI, git, MIT license, README stub, .env). Verify Nebius Token Factory + Nemotron model IDs with a "hello" call. Define data schemas (Order, Payout, Deduction, Incentive).
@@ -67,8 +67,10 @@ Oct 4: Days 13 + 14 (done Oct 5, a day late) · Oct 5: Days 16 + 17 (done Oct 6,
 - [ ] **Day 20** — Deploy (backend + dashboard), secrets, smoke test on a real phone (WhatsApp live test + GPS shift logger).
 
 ## Week 5 — Ship
-- [ ] **Day 21** — Hardening: error states, privacy (PII redaction), rate limits.
-- [ ] **Day 22** — README, architecture diagram, setup guide, license check.
+- [x] **Day 21** — Hardening: error states, privacy (PII redaction), rate limits.
+  - ✅ Personal numbers masked in the live view and all logs (`redact.py`); per-worker, per-kind and per-address rate limits (`limits.py`); workers handled in parallel with per-worker ordering (thread-safe `Memory`, WAL); webhook survives bad bodies and odd messages; size caps; LLM timeouts; translated error + retry on `/me`. 590 → 625 tests.
+- [x] **Day 22** — README, architecture diagram, setup guide, license check.
+  - ✅ README rewritten as a portfolio project with a Mermaid architecture diagram and a privacy/limits section; `docs/SETUP.md` (zero-key start → models → voice → dashboard → real phone → deploy, every env var); `docs/THIRD_PARTY.md` (all dependency licenses MIT-compatible; LGPL sharp-libvips and CC-BY caniuse-lite explained). MIT license fields added to `pyproject.toml` and `dashboard/package.json`.
 - [ ] **Day 23** — Demo script + record 3-min video. Story: Hindi-speaking migrant rider in **Bengaluru**, Swiggy + Blinkit, escalates via Karnataka IDRC.
 - [ ] **Day 24** — Portfolio write-up (README story, screenshots), final review. ~~Devpost submit~~ (no longer entering).
 - [ ] **Day 25** — ~~Reserve buffer day~~ not needed.

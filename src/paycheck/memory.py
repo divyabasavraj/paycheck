@@ -12,9 +12,11 @@ SQLite because it's one file, needs no server, and survives a restart. Stored ob
 the same Pydantic models the agents use, saved as JSON, so nothing is re-parsed by hand.
 """
 
+import functools
 import hashlib
 import secrets
 import sqlite3
+import threading
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -150,8 +152,16 @@ class SavedAppeal(BaseModel):
 
 
 class Memory:
+    """Every public method holds the instance's lock (see the loop after the class), so one
+    Memory can be shared by threads: one connection, one statement sequence at a time. Workers'
+    messages run side by side (channel.py); each method is short, so they wait milliseconds."""
+
     def __init__(self, path: str | Path = DEFAULT_DB):
-        self.db = sqlite3.connect(path, check_same_thread=False)
+        self._lock = threading.RLock()  # re-entrant: methods call each other (pseudonym, _worker)
+        # Other connections (the shift logger's, the dashboard's) write to the same file: wait for
+        # them instead of failing with "database is locked", and use WAL so readers don't block writers.
+        self.db = sqlite3.connect(path, check_same_thread=False, timeout=15)
+        self.db.execute("PRAGMA journal_mode = WAL")
         self.db.execute("PRAGMA foreign_keys = ON")
         self.db.executescript(SCHEMA)
 
@@ -373,6 +383,19 @@ class Memory:
         rows = self.db.execute(f"SELECT id, audit_id, step, status, appeal, filed_on FROM appeals WHERE {where} ORDER BY id", args)
         return [SavedAppeal(id=i, audit_id=a, step=st, status=s, appeal=Appeal.model_validate_json(j), filed_on=f)
                 for i, a, st, s, j, f in rows]
+
+
+def _locked(method):
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return wrapper
+
+
+for _name, _method in list(vars(Memory).items()):
+    if callable(_method) and not _name.startswith("__"):
+        setattr(Memory, _name, _locked(_method))
 
 
 def _hash(token: str) -> str:

@@ -13,14 +13,16 @@ which is all the demo needs. Setup is in the README ("WhatsApp").
 
 import hashlib
 import hmac
+import logging
 from typing import Any
 
 import httpx
 
-from paycheck.channel import Incoming
+from paycheck.channel import MAX_MEDIA, Incoming, TooBig
 from paycheck.config import settings
 
 GRAPH = "https://graph.facebook.com"
+log = logging.getLogger(__name__)
 
 
 def verify_signature(body: bytes, header: str | None, app_secret: str) -> bool:
@@ -33,12 +35,16 @@ def verify_signature(body: bytes, header: str | None, app_secret: str) -> bool:
 
 
 def parse_webhook(payload: dict[str, Any]) -> list[Incoming]:
-    """The worker messages in one webhook call. Delivery and read receipts are skipped."""
+    """The worker messages in one webhook call. Delivery and read receipts are skipped, and so
+    is a message in a shape we don't know: failing the whole call would make Meta resend it forever."""
     found = []
     for entry in payload.get("entry", []):
         for change in entry.get("changes", []):
             for m in change.get("value", {}).get("messages", []):
-                found.append(_incoming(m))
+                try:
+                    found.append(_incoming(m))
+                except (KeyError, TypeError, ValueError):
+                    log.warning("Skipped a webhook message we couldn't parse (type %s)", m.get("type") if isinstance(m, dict) else "?")
     return found
 
 
@@ -77,6 +83,8 @@ class WhatsApp:
         meta = self.http.get(f"{self.base}/{media_id}", headers=self._auth)
         meta.raise_for_status()
         info = meta.json()
+        if int(info.get("file_size") or 0) > max(MAX_MEDIA.values()):  # refuse before downloading it
+            raise TooBig
         file = self.http.get(info["url"], headers=self._auth)
         file.raise_for_status()
         return file.content, info.get("mime_type") or file.headers.get("content-type", "application/octet-stream")

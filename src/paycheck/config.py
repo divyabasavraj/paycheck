@@ -14,6 +14,11 @@ class Settings(BaseSettings):
     text_model: str = ""
     vision_model: str = ""
     tavily_api_key: str = ""
+    # How long one model call may take, and how often a 429/5xx is retried. A worker waits for
+    # the answer in a chat, so this is far below the SDK's 10 minutes. Raise the timeout for a big
+    # local model on its first (cold) load.
+    llm_timeout: float = 120
+    llm_max_retries: int = 3
 
     # Voice notes → text: any OpenAI-compatible /audio/transcriptions endpoint.
     # Default Groq Whisper (free tier). Its key falls back to GROQ_API_KEY.

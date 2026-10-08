@@ -3,6 +3,7 @@ name = "paycheck"
 version = "0.1.0"
 description = "Multi-agent earnings auditor and advocate for Indian gig delivery workers"
 readme = "README.md"
+license = "MIT"
 authors = [
     { name = "Divya Basavraj", email = "divyabasavraj54@gmail.com" }
 ]

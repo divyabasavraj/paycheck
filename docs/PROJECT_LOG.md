@@ -1584,6 +1584,103 @@ Money and legal deadlines must be computed in one place, tested once, and shown 
 
 ---
 
+## Days 21–22 — Hardening, then docs (Oct 8, 2026)
+
+Day 20 (the real-phone test) is still open: it needs the Meta app and an evening with the phone. Days 21 and 22 needed neither, so they went first.
+
+### What changed (files)
+- `src/paycheck/redact.py` (new): masks phone numbers, Aadhaar, PAN, card numbers, e-mail and UPI ids. `RedactingFilter` for log handlers, installed on root and uvicorn's loggers in `main.py`.
+- `src/paycheck/limits.py` (new): a sliding-window `RateLimiter` and the per-worker `Limits` (messages a minute and a day, screenshots and voice notes a day, "tell them once").
+- `src/paycheck/trace.py`: every step's text and data go through `redact()`.
+- `src/paycheck/channel.py`: per-worker locks instead of one global lock; rate-limit check; `TooBig` and `MAX_MEDIA`; typed text cut to 2,000 characters; three new worker-facing lines.
+- `src/paycheck/memory.py`: every public method holds an `RLock`; SQLite `timeout=15` and WAL mode.
+- `src/paycheck/whatsapp.py`: refuses a file Meta says is too big before downloading it; skips one malformed message instead of failing the webhook.
+- `src/paycheck/main.py`: `/api` rate limits per address, a lock-out after 10 wrong tokens a minute, 400 for a body that isn't JSON.
+- `src/paycheck/config.py`, `llm.py`: `LLM_TIMEOUT` (120 s) and `LLM_MAX_RETRIES` (3), instead of hard-coded 300 s × 6.
+- `src/paycheck/i18n.py`: "too big", "slow down", "come back tomorrow" in Hindi, Bengali and Kannada.
+- `dashboard/src/app/me/`: errors in the worker's language (remembered from the last load) and a Try again button.
+- `tests/test_hardening.py` (32), `tests/conftest.py` (fresh limiters per test). 590 → 625 tests.
+- Docs (Day 22): `README.md` (portfolio intro, Mermaid architecture diagram, "Privacy, safety and limits"), `docs/SETUP.md` (new), `docs/THIRD_PARTY.md` (new), `.env.example`, MIT license fields in `pyproject.toml` and `dashboard/package.json`, `.gitignore` for the WAL files.
+
+### Commands used
+```bash
+uv run pytest -q                                                     # 625 passed
+uv run uvicorn paycheck.main:app --port 8765                          # smoke test: 10 × 401, then 429
+uv run --with pip-licenses pip-licenses --packages <runtime deps>     # Python licenses
+npx license-checker-rseidelsohn --production --summary                # npm licenses (in dashboard/)
+uv run --with playwright python shot.py                               # /me error state in Hindi; Mermaid render check
+```
+
+### Concepts and decisions explained
+
+**1. Where personal data actually leaks**
+Before writing a redactor I traced where a worker's free text goes. The models never get it: the Explainer and Advocate get audit numbers, and the vision model gets the image. It goes to two places: the live view (an operator watches every message) and the logs (a traceback can quote input). So redaction sits at those two exits, not on everything. Masking text before the Orchestrator would have broken order-number matching for nothing.
+
+**2. Over-mask, never under-mask**
+A redactor makes two kinds of mistake. Masking an order number in a log costs nothing. Missing an Aadhaar number is a leak. So the last pattern masks any run of 10+ digits, whatever it is. What it must never touch are amounts, dates and times, because the live view is useless without them. That's a test of its own (`₹1,250.50`, `2026-10-08 12:30`, `हाँ, सही है ₹40` come back unchanged).
+
+**3. Logging filters: handler, not logger**
+A filter on a *logger* only sees records logged on that exact logger, not ones propagated from children. A filter on a *handler* sees everything that handler writes. Tracebacks are formatted lazily by the formatter, so the filter formats and masks them itself (`exc_text`) and clears `exc_info`. The smoke test caught one more thing: uvicorn's access formatter unpacks `record.args` as a tuple, so arguments are masked one by one rather than merged into the message.
+
+**4. Sliding window, in memory, on purpose**
+A sliding window (a deque of timestamps per key) is exact and simple; a token bucket would allow bursts, which isn't wanted here. In memory is right for one process: a restart only forgets counts. Several processes would need Redis. That's written down as a known limit, not hidden. Memory stays bounded: keys with nothing in the window are dropped once there are 100k of them.
+
+**5. What to limit is about cost, not just abuse**
+Screenshots get their own daily cap (60) because each is two vision calls against a free-tier quota, and voice notes another (100). Typing stays allowed when screenshots run out. A flooding phone is told once in 10 minutes ("please wait a minute", in their language), then ignored: replying to every message would itself cost WhatsApp sends.
+
+**6. One slow worker shouldn't stall everyone: per-worker locks**
+Before, one global lock meant a 30-second screenshot read for rider A made rider B wait, and with 300 s × 6 retries the worst case was 30 minutes for everyone. Now:
+- **Per-worker lock**: one rider's messages stay in order (a YES never overtakes the screenshot it confirms).
+- **Memory has its own re-entrant lock** around every public method, so threads share one SQLite connection one statement sequence at a time. Re-entrant because methods call each other (`pseudonym()` inside `leave_pool()`).
+- **WAL mode**: the shift logger's and dashboard's connections read while the bot writes, and `timeout=15` waits for a write lock instead of failing with "database is locked".
+The test proves it: rider A's read is held open on an `Event`, and rider B gets an answer in under 2 s.
+
+**7. Webhooks: never return 500 for bad input**
+Meta resends anything that doesn't get a 2xx, for days. One malformed message used to raise a `KeyError` → 500 → endless retries, and the good messages in the same call were lost too. Now each message is parsed on its own, the bad one is logged and skipped, and the call returns 200. A body that isn't JSON is a 400 (the sender's fault, so no retry).
+
+**8. Refuse big files before downloading them**
+Meta's media lookup returns `file_size` before the download. Checking it first means a 50 MB video is never fetched into memory. The byte count is checked again after the download, because not every channel says the size up front.
+
+**9. Rate limits behind a tunnel**
+Behind cloudflared every request comes from 127.0.0.1, so a per-address limit would be one bucket for everyone. uvicorn rewrites `request.client` from `X-Forwarded-For`, but only for proxies in `--forwarded-allow-ips` (default 127.0.0.1, which is right for a local tunnel). Trusting that header from anywhere would let any client pick its own address and dodge the limit, so SETUP.md says not to.
+
+**10. The license check (Day 22)**
+Everything is permissive except three things worth knowing. certifi is MPL-2.0: copyleft per file, so it only matters if you modify certifi. sharp-libvips is LGPL: dynamically loaded, optional, not shipped in the repo. caniuse-lite is CC-BY data that needs attribution. "UNLICENSED" in the npm report was our own `package.json` with no license field, which is now fixed.
+
+### Bugs / surprises and how they were fixed
+- **uvicorn's access log broke under the filter** (`Message: '127.0.0.1 - "GET /health..."'`, a logging error printed instead of the line). I had replaced `record.args` with `None`, and uvicorn's formatter reads `args` as a 5-tuple. The fix masks each argument in place, and a regression test builds an access-log record.
+- **Tests sharing global limiters**: 600 tests from one "testclient" address in a few seconds would trip 120/minute. `tests/conftest.py` gives every test fresh limiters, which is also the honest model: each test is "a new minute".
+- **The `/me` error was in English** even for a Hindi rider, because the language comes from the response that just failed. The page now remembers the last language in `localStorage` (a convenience: storage blocked → English).
+
+### Interview questions
+<details><summary>Q: How did you handle PII in logs?</summary>
+I first mapped where personal text actually goes. Here that's the operator's live view and the server logs, not the models. Redaction sits at those exits: a function applied to every trace step, and a `logging.Filter` on the handlers (not the loggers, so propagated records are caught too). The filter also masks tracebacks, since exceptions can quote input. The patterns are biased to over-mask, any 10+ digit run included, with tests that amounts and dates are never touched.
+</details>
+
+<details><summary>Q: Sliding window vs token bucket vs fixed window?</summary>
+A fixed window allows 2× the limit across a boundary. A token bucket allows bursts up to the bucket size, which is good for APIs with bursty clients. A sliding log (timestamps in a deque) is exact and costs O(limit) memory per key, which is fine for limits of 20–300. I wanted no bursts on a costly vision model, so a sliding log. For many processes, it would be a Redis sorted set or a GCRA.
+</details>
+
+<details><summary>Q: You share one SQLite connection between threads. Isn't that unsafe?</summary>
+Python's sqlite3 refuses cross-thread use by default for a reason: two threads interleaving statements on one connection can commit each other's half-done transactions. I allowed it (`check_same_thread=False`), but every Memory method holds an RLock, so each method (and the transaction inside it) runs alone. Ordering across a worker's several calls comes from a per-worker lock in the channel layer. Other processes' connections are handled by SQLite's file locking, with WAL so readers don't block the writer and a busy timeout instead of an immediate "database is locked".
+</details>
+
+<details><summary>Q: Why does your webhook return 200 for a message it couldn't parse?</summary>
+Because the status code tells the sender whether to retry. Meta retries non-2xx for days, so a 500 for one bad message means it comes back forever and blocks the good messages delivered with it. Bad *transport* (not JSON, bad signature) is a 4xx. A *message* we don't understand is logged and acknowledged.
+</details>
+
+<details><summary>Q: How do you rate-limit per IP behind a proxy safely?</summary>
+Use the forwarded address only when the immediate peer is a proxy you trust (uvicorn's `--forwarded-allow-ips`). Otherwise `X-Forwarded-For` is just a header the client controls, and every request can claim a new IP. Behind a local tunnel the trusted peer is 127.0.0.1. Behind a cloud load balancer it's the balancer's range.
+</details>
+
+### Open items carried forward
+- [ ] Day 20 (real phone, WhatsApp, shift logger, deploy) still needs the Meta app and a phone session.
+- [ ] Rate-limit counts reset on restart and assume one process (fine for one VM; Redis for more).
+- [ ] The new Hindi/Bengali/Kannada lines need the same native-speaker check as Day 9's.
+- [ ] Redaction patterns are India-specific (+91 mobiles, Aadhaar, PAN). Another country needs its own.
+
+---
+
 <!-- Template for the next days:
 
 ## Day N — <title> (<date>)

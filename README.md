@@ -2,7 +2,40 @@
 
 **An AI union rep for India's gig delivery workers.** Food and grocery delivery riders on Swiggy, Zomato, Blinkit, Zepto and Instamart upload their payout screenshots, voice notes or GPS trips. PayCheck audits every rupee, explains any underpayment in their language, and drafts the appeal for them.
 
-Built for the Nebius x NVIDIA Global AI Hackathon (Best Apps and Agents). It runs on **Nebius Token Factory** using **NVIDIA Nemotron** models.
+A personal portfolio project. It runs on any OpenAI-compatible model endpoint: a local model through Ollama (free and private), or NVIDIA Nemotron on build.nvidia.com, which is what it was developed with. Every rupee is computed in plain Python; models only read screens and write words, and code checks what they write.
+
+**Setup:** [docs/SETUP.md](docs/SETUP.md) · **Decisions and lessons, day by day:** [docs/PROJECT_LOG.md](docs/PROJECT_LOG.md) · **The India context:** [docs/INDIA_MARKET.md](docs/INDIA_MARKET.md)
+
+## How it fits together
+```mermaid
+flowchart LR
+    phone["Rider's phone<br/>WhatsApp"] -->|"screenshot, voice note, text"| hook["Webhook<br/>signature, rate limits"]
+    hook --> orch["Orchestrator<br/>keyword routing"]
+    orch -->|image| ev["Evidence<br/>reads the screen"]
+    orch -->|voice| asr["Whisper<br/>speech to text"]
+    asr -.->|"routed like typed text"| orch
+    ev -->|"worker replies YES"| aud["Auditor<br/>expected vs paid"]
+    gps["Shift logger<br/>/shift, GPS with consent"] --> mem[("SQLite<br/>per-worker memory")]
+    mem --> aud
+    aud --> exp["Explainer<br/>report in the worker's language"]
+    aud -->|"paid below the rules"| adv["Advocate<br/>complaint, SEND, deadlines"]
+    aud -->|"anonymised, k ≥ 5"| col["Collective Insights<br/>patterns, rate cuts"]
+    aud --> coach["Coach<br/>₹/hour, social-security days"]
+    res["Rights Researcher<br/>web, every quote checked"] -.->|"rate cards a person approves"| aud
+    mem --> dash["Dashboard (Next.js)<br/>/me · /collective · /live"]
+    col --> dash
+
+    classDef code fill:#17201b,color:#fff,stroke:#17201b
+    classDef model fill:#ffd23f,color:#17201b,stroke:#17201b
+    class hook,orch,aud,col,coach,gps code
+    class ev,asr,exp,adv,res model
+```
+Dark boxes are plain code; yellow boxes use a model, and code checks their output (every ₹ in a report or complaint must be in the audit, every researched fact must quote its source word for word). One message is handled like this:
+
+1. Meta posts the message to `/whatsapp`. The signature is checked, redeliveries are dropped, and the server answers at once; the work happens in a background thread.
+2. The Orchestrator picks the intent with keywords in four languages (not a model: the YES that confirms a read must never be guessed).
+3. A screenshot goes to the Evidence agent, and its read waits in memory until the worker replies YES. Then the Auditor checks it against the rate card (the worker's own, if they sent one) and the GPS log, the Explainer writes the result, and anonymised facts go into the Collective's pool.
+4. APPEAL drafts a complaint. Nothing is sent until the worker replies SEND, which starts the deadline clocks.
 
 ## Agents
 | Agent | Job |
@@ -15,17 +48,14 @@ Built for the Nebius x NVIDIA Global AI Hackathon (Best Apps and Agents). It run
 | Coach | Net ₹/hour after fuel, by time of day and area. Counts days toward gig-worker social security (90/120) and nudges e-Shram registration |
 | Collective Insights | Anonymised patterns across workers: what a rate cut did to ₹/hour per area, and underpayment concentrated in one area or starting one week |
 
-## Setup
+## Quick start
 ```bash
 uv sync
-cp .env.example .env
-ollama pull qwen2.5vl:7b          # free local vision model (default provider)
-uv run python scripts/check_llm.py
-uv run python scripts/extract.py  # read the mock payout screenshots
-uv run pytest
-uv run uvicorn paycheck.main:app --reload
+cp .env.example .env               # defaults to a local Ollama model; see docs/SETUP.md for others
+uv run pytest                      # 625 tests, no model or network needed
+uv run python scripts/chat.py --fresh   # chat with PayCheck in the terminal
 ```
-Works with any OpenAI-compatible endpoint: Ollama (local, free), NVIDIA build, or Nebius Token Factory. Switch by changing `LLM_BASE_URL`, `LLM_API_KEY` and the model names in `.env`.
+Then `/truth swiggy_weekly_missing_bonus`, `yes`, `appeal`, `send`. Everything else (models, voice, WhatsApp, the shift logger, the dashboard, the simulated city, deploying) is in [docs/SETUP.md](docs/SETUP.md).
 
 ## Choosing the vision model
 Every candidate reads the same 8 labelled mock screenshots (`scripts/score_evidence.py`, results in `data/scores/`). One screenshot is deliberately blurry. The right answer for it is "unreadable", not a guess.
@@ -111,13 +141,7 @@ Try it: `uv run python scripts/chat.py --fresh`, then `/truth swiggy_weekly_miss
 - A screenshot shared as a file is treated as a photo. Stickers, locations and other types get the help text. Read receipts are ignored.
 - If a download or the Orchestrator fails, the worker still gets a "please try again" in their language.
 
-Set up the free test number (about 15 minutes, needs a Meta developer account):
-1. [developers.facebook.com](https://developers.facebook.com) → **Create app** → choose the WhatsApp / business use case → add **WhatsApp**.
-2. **WhatsApp → API Setup**: copy the temporary access token (it lasts 24 hours; a system-user token lasts longer) and the test **Phone number ID** into `WHATSAPP_TOKEN` and `WHATSAPP_PHONE_NUMBER_ID`. Add your own phone as a recipient (up to 5).
-3. **App settings → Basic**: copy the **App secret** into `WHATSAPP_APP_SECRET`. Choose any string for `WHATSAPP_VERIFY_TOKEN`.
-4. Start the server and a tunnel: `uv run uvicorn paycheck.main:app --port 8000` and `cloudflared tunnel --url http://localhost:8000` (or ngrok).
-5. **WhatsApp → Configuration → Webhook**: callback URL `https://<tunnel>/whatsapp`, the same verify token, then subscribe to the **messages** field.
-6. Send "hi" to the test number from your phone.
+Setting up Meta's free test number and a tunnel takes about 15 minutes: see [docs/SETUP.md](docs/SETUP.md#5-a-real-phone-whatsapp-and-the-shift-logger).
 
 ## Shift logger (the worker's own trips)
 The payout screen only shows the platform's numbers. The shift logger records the worker's own: a small web app (PWA) at `/shift` that the rider keeps open during a shift. For each order they tap **Got an order → Reached restaurant → Picked up → Delivered**, and the phone logs where they are. `src/paycheck/gps.py` turns that into the same three numbers an order has: **pickup km, drop km and waiting minutes**. The Auditor compares them with what was paid (see below).
@@ -169,10 +193,23 @@ A Next.js app in `dashboard/` (see its README to run it), over a small API in `s
 - **Collective evidence** (`/collective`), public because it's built only from the anonymised pool and never shows fewer than 5 riders: the areas of Bengaluru as a transit-style map (no map tiles, so nothing about who's looking leaves the server), the underpayment patterns with the week they started, what each rate cut did to net ₹/hour for the same riders, and the plain-text evidence brief to copy. Point `COLLECTIVE_DB` at `data/simulated.db` to show the simulated city (the page says so).
 - **Agents, live** (`/live`), for the operator (`DASHBOARD_TOKEN`): a demo chat that sends mock screenshots and replies through the real agents, beside every agent's steps as they happen (server-sent events). It shows where code decides (Orchestrator, Auditor, Collective) and where a model only writes (Evidence, Explainer, Advocate). Steps are kept in memory only, and a rider shows as a short tag salted per server start, never their number.
 
+## Privacy, safety and limits
+Riders are trusting this with their pay, their phone number and, if they turn it on, where they ride. What the code does about it:
+
+- **Personal numbers are masked** in everything that leaves a worker's own records: the live agents view and every server log line, tracebacks included (`src/paycheck/redact.py`). Phone numbers, Aadhaar, PAN, card numbers, e-mail and UPI ids become `[phone]`, `[number]` and so on. The patterns err on the side of masking: hiding an order number in a log costs nothing, missing an Aadhaar number is a leak.
+- **The collective pool holds no identities**: no names, numbers, order ids, coordinates or clock times, a salted hash per rider, and nothing shown about fewer than 5 riders.
+- **Links, not accounts.** The page and shift-logger links carry a random secret in the `#fragment` (never sent to a server), only its hash is stored, and a new link turns the old one off.
+- **Rate limits** (`src/paycheck/limits.py`): 20 messages a minute and 300 a day per worker, 60 screenshots and 100 voice notes a day (each one costs model quota). A worker over a limit is told once, in their language, then not answered until the window passes. The API allows 120 requests a minute per address, and 10 wrong link tokens a minute locks that address out for the minute.
+- **Bad input is refused, not crashed on**: files over 10 MB (images) or 16 MB (audio) are refused before downloading when Meta says the size, a message is read up to 2,000 characters, a body that isn't JSON is a 400, and a message in a shape we don't know is skipped while the rest of the webhook is handled (a 500 would make Meta resend it for days).
+- **Every failure still gets a reply** in the worker's language: model down, download failed, file too big, too many messages. Model calls time out after 120 s with 3 retries (`LLM_TIMEOUT`, `LLM_MAX_RETRIES`).
+- **One worker's slow screenshot doesn't stall the others.** Each worker's messages are handled in order (a YES never overtakes the screenshot it confirms), different workers in parallel. The shared SQLite connection is guarded by a lock in `Memory`, and WAL mode lets the shift logger and dashboard read while the bot writes.
+
+Known limits: rate-limit counts live in memory, so they reset on restart and assume one server process. Screenshots go to whichever vision model is configured; a free cloud tier may keep them, which is why the demo uses mock screens and a local model is the default.
+
 ## Principles
 - The LLM never does pay math. All arithmetic lives in the deterministic Auditor.
 - We use only data the worker uploads or logs, with consent. There is no platform scraping.
 - Collective numbers are anonymised, and never shown for fewer than 5 riders.
 - A human approves every appeal before it is sent.
 
-MIT licensed.
+MIT licensed. Third-party licenses (all permissive for this use) are listed in [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md).

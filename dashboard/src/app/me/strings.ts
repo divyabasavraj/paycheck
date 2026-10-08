@@ -28,6 +28,8 @@ const en = {
   empty: "Nothing checked yet. Send PayCheck a screenshot of a payout or an order on WhatsApp.",
   noLink: "Open this page from the link PayCheck sent you on WhatsApp. Send PAGE to get one.",
   badLink: "This link doesn't work any more. Send PAGE to PayCheck for a new one.",
+  tryLater: "PayCheck can't open your page right now. Please try again in a minute.",
+  retry: "Try again",
   loading: "Opening your page…",
   kinds: {
     net_shortfall: "Paid less than the statement adds up to",
@@ -69,6 +71,8 @@ const hi: Strings = {
   empty: "अभी कुछ नहीं जाँचा गया। WhatsApp पर PayCheck को पेआउट या ऑर्डर का स्क्रीनशॉट भेजें।",
   noLink: "यह पेज उस लिंक से खोलें जो PayCheck ने WhatsApp पर भेजा था। लिंक पाने के लिए PAGE भेजें।",
   badLink: "यह लिंक अब काम नहीं करता। नए लिंक के लिए PayCheck को PAGE भेजें।",
+  tryLater: "PayCheck अभी आपका पेज नहीं खोल पा रहा। एक मिनट बाद फिर से कोशिश करें।",
+  retry: "फिर से कोशिश करें",
   loading: "आपका पेज खुल रहा है…",
   kinds: {
     net_shortfall: "हिसाब से कम पैसे मिले",
@@ -108,6 +112,8 @@ const bn: Strings = {
   empty: "এখনও কিছু দেখা হয়নি। WhatsApp-এ PayCheck-কে পেআউট বা অর্ডারের স্ক্রিনশট পাঠান।",
   noLink: "PayCheck WhatsApp-এ যে লিংক পাঠিয়েছে, সেটা দিয়ে এই পেজ খুলুন। লিংক পেতে PAGE পাঠান।",
   badLink: "এই লিংক আর কাজ করে না। নতুন লিংকের জন্য PayCheck-কে PAGE পাঠান।",
+  tryLater: "PayCheck এখন আপনার পেজ খুলতে পারছে না। এক মিনিট পরে আবার চেষ্টা করুন।",
+  retry: "আবার চেষ্টা করুন",
   loading: "আপনার পেজ খুলছে…",
   kinds: {
     net_shortfall: "হিসাবের চেয়ে কম টাকা",
@@ -147,6 +153,8 @@ const kn: Strings = {
   empty: "ಇನ್ನೂ ಏನೂ ಪರಿಶೀಲಿಸಿಲ್ಲ. WhatsApp ನಲ್ಲಿ PayCheck ಗೆ ಪೇಔಟ್ ಅಥವಾ ಆರ್ಡರ್‌ನ ಸ್ಕ್ರೀನ್‌ಶಾಟ್ ಕಳುಹಿಸಿ.",
   noLink: "PayCheck WhatsApp ನಲ್ಲಿ ಕಳುಹಿಸಿದ ಲಿಂಕ್‌ನಿಂದ ಈ ಪೇಜ್ ತೆರೆಯಿರಿ. ಲಿಂಕ್ ಪಡೆಯಲು PAGE ಕಳುಹಿಸಿ.",
   badLink: "ಈ ಲಿಂಕ್ ಈಗ ಕೆಲಸ ಮಾಡುವುದಿಲ್ಲ. ಹೊಸ ಲಿಂಕ್‌ಗಾಗಿ PayCheck ಗೆ PAGE ಕಳುಹಿಸಿ.",
+  tryLater: "PayCheck ಈಗ ನಿಮ್ಮ ಪುಟವನ್ನು ತೆರೆಯಲು ಸಾಧ್ಯವಾಗುತ್ತಿಲ್ಲ. ಒಂದು ನಿಮಿಷದ ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+  retry: "ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ",
   loading: "ನಿಮ್ಮ ಪೇಜ್ ತೆರೆಯುತ್ತಿದೆ…",
   kinds: {
     net_shortfall: "ಲೆಕ್ಕಕ್ಕಿಂತ ಕಡಿಮೆ ಹಣ",

@@ -10,7 +10,19 @@ import { Meter } from "./Meter";
 import { STRINGS, fill, type Lang } from "./strings";
 import styles from "./me.module.css";
 
-type State = { kind: "loading" } | { kind: "error"; message: string; badLink: boolean } | { kind: "ready"; page: WorkerPage };
+type State = { kind: "loading" } | { kind: "error"; badLink: boolean; lang: Lang } | { kind: "ready"; page: WorkerPage };
+
+// The language of the last page that loaded, so an error can be shown in it too.
+// Only a convenience: private windows and blocked storage just fall back to English.
+const LANG_KEY = "paycheck.lang";
+const savedLang = (): Lang => {
+  try {
+    const v = localStorage.getItem(LANG_KEY);
+    return v && v in STRINGS ? (v as Lang) : "en";
+  } catch {
+    return "en";
+  }
+};
 
 // The link's secret, read from the #fragment. Undefined while rendering on the server.
 function subscribeHash(onChange: () => void) {
@@ -22,18 +34,23 @@ const readToken = () => new URLSearchParams(window.location.hash.slice(1)).get("
 export default function MePage() {
   const token = useSyncExternalStore(subscribeHash, readToken, () => undefined);
   const [state, setState] = useState<State>({ kind: "loading" });
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!token) return;
     api<WorkerPage>("/api/me", token)
       .then((page) => {
         document.documentElement.lang = page.language;
+        try {
+          localStorage.setItem(LANG_KEY, page.language);
+        } catch {}
         setState({ kind: "ready", page });
       })
-      .catch((e: ApiError) => setState({ kind: "error", message: e.message, badLink: e.status === 401 }));
-  }, [token]);
+      // A 401 is a dead link; anything else (429, 5xx, no network) is worth another try.
+      .catch((e: ApiError) => setState({ kind: "error", badLink: e.status === 401, lang: savedLang() }));
+  }, [token, attempt]);
 
-  const t = STRINGS[state.kind === "ready" ? state.page.language : "en"];
+  const t = STRINGS[state.kind === "ready" ? state.page.language : state.kind === "error" ? state.lang : "en"];
   return (
     <main className={styles.main}>
       <header className={styles.top}>
@@ -43,7 +60,14 @@ export default function MePage() {
       {token === null && <p className={`notice ${styles.pad}`}>{t.noLink}</p>}
       {token && state.kind === "loading" && <p className={styles.pad}>{t.loading}</p>}
       {state.kind === "error" && (
-        <p className={`notice error ${styles.pad}`} role="alert">{state.badLink ? t.badLink : state.message}</p>
+        <div className={styles.pad}>
+          <p className="notice error" role="alert">{state.badLink ? t.badLink : t.tryLater}</p>
+          {!state.badLink && (
+            <button type="button" className={styles.retry} onClick={() => { setState({ kind: "loading" }); setAttempt((n) => n + 1); }}>
+              {t.retry}
+            </button>
+          )}
+        </div>
       )}
       {state.kind === "ready" && <Page page={state.page} />}
     </main>
