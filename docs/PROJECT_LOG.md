@@ -1743,6 +1743,75 @@ It would be if it hid what was mocked. The video says on screen that the screens
 
 ---
 
+## Day 24 — Portfolio write-up and final review (Oct 8, 2026)
+
+The last day turns the README from a reference manual into something a reader gets in two minutes: the story, the pictures, the decisions worth asking about, and what isn't done.
+
+### What changed (files)
+- `README.md`: new sections at the top. "The story" (Sunil's week, the same story as the demo), a row of three screenshots, "What's worth a look" (eight decisions, each linked to the section that explains it) and "What isn't done".
+- `docs/screenshots/` (new): `me-phone.png` (the rider's page in Hindi, at phone size), `collective-top.png`, `live.png`. About 1 MB together.
+- `ROADMAP.md`: Day 24 ticked.
+
+### Commands used
+```bash
+mv data/paycheck.db <scratch>/                                   # my own test data, out of the way
+uv run python scripts/demo.py --auto --offline --db data/paycheck.db   # seed the demo rider, keep the /me link
+COLLECTIVE_DB=data/simulated.db DASHBOARD_TOKEN=… DEMO_TODAY=2026-09-23 uv run uvicorn paycheck.main:app --port 8000
+cd dashboard && npx tsc --noEmit && npm run lint && npm run build && npx next start
+uv run --with playwright python shots.py docs/screenshots "<me link>"   # three screenshots
+mv <scratch>/paycheck.db data/                                   # put it back
+git grep -E "nvapi-|sk-…|gsk_…|AIza…"                            # no keys in tracked files
+uv run pytest -q                                                 # 629 passed
+```
+
+### Concepts and decisions explained
+
+**1. A README is read in this order: what it is, does it work, why should I care, how**
+Recruiters and interviewers skim. So the top now answers "what is this" (one line), "show me" (story + screenshots), and "what's clever here" (decisions with links), before any agent's internals. The detailed sections stayed as they were. They're the evidence the links point to.
+
+**2. Name the decisions, not the features**
+"Has 7 agents" says nothing. "The confirm word is matched by keyword, never by a model, because a misread YES can't be undone" gives an interviewer something to ask about. Each bullet in "What's worth a look" is a trade-off I can defend for five minutes.
+
+**3. Saying what isn't done is a strength**
+No real riders, illustrative rate cards, no phone test, translations not checked by native speakers, single process. Saying so up front makes the rest believable. A reviewer who found these alone would wonder what else was hidden.
+
+**4. Screenshots from the production build, with honest data**
+The dev server draws a Next.js badge in the corner, and it covered text on the phone-size page. A production build (`next build && next start`) has none, and building it doubled as the final build check. The screenshots use the demo rider and the pinned date, so the deadlines in them make sense. The collective page's own "Simulated city" banner is visible in its screenshot.
+
+**5. Don't trample local state to take a picture**
+The server's database path is fixed (`data/paycheck.db`), so seeding a demo rider there would have mixed with my own test data. I moved the file aside, seeded, took the shots, then deleted the demo database and moved mine back. One small habit: before overwriting anything, make it reversible.
+
+**6. A final review is a checklist, not a feeling**
+- Tests and the dashboard's type check, lint and build all pass.
+- No `.env`, database, key-shaped string or phone number in any tracked file.
+- Every relative link and `#anchor` in the docs resolves (a 20-line script that turns headings into GitHub-style anchors).
+- No stale claims: test counts match, and there are no hackathon mentions outside the history.
+
+### Bugs / surprises and how they were fixed
+- **The dev-mode badge covered a line of Hindi** in the first `/me` screenshot. Fixed by using the production build.
+- **The live view said "you already sent this one"**: the first take had already stored that payout for the demo rider, and duplicate payouts are counted once, as designed. The retake used a different mock screen after a server restart.
+
+### Interview questions
+<details><summary>Q: Walk me through this project in two minutes.</summary>
+Delivery riders in India can't check their pay: it's a screen of line items against rules they never see, often in a language they don't read. PayCheck is a WhatsApp assistant. A vision model reads the payout screenshot, the rider confirms it, and deterministic Python audits it against the platform's own rate card. If they were underpaid, PayCheck drafts a complaint that the rider approves, then tracks it up Karnataka's legal escalation ladder. If the rules themselves got worse, which no one can appeal alone, the finding goes into an anonymised pool where patterns across riders show up. The models only read and write, and code checks everything they say. There are 629 tests, and it runs on a free or local model.
+</details>
+
+<details><summary>Q: What would you do next?</summary>
+Get real data: blurred payout screens and app rate cards from a handful of riders, and a native speaker to check the translations. Then the real-phone WhatsApp test and a small deploy. Scaling comes after that. The single process would need Redis for rate limits and Postgres instead of SQLite, but there's no point before real users.
+</details>
+
+<details><summary>Q: What are you least happy with?</summary>
+The rate cards are illustrative, so the Auditor's "you were underpaid" depends on rules I wrote down rather than read from a platform. The design handles it (a rider's own rate-card screenshot overrides the built-in one, and the researcher's rates need a person's approval), but until real cards are in, the demo shows the machinery, not a real finding.
+</details>
+
+### Open items carried forward
+- [ ] Record the demo video (docs/DEMO.md).
+- [ ] Day 20: real-phone WhatsApp test and deploy (needs the Meta test number).
+- [ ] Native-speaker check of the Hindi, Bengali and Kannada lines.
+- [ ] The GitHub repo is private; make it public when it's ready to share.
+
+---
+
 <!-- Template for the next days:
 
 ## Day N — <title> (<date>)
