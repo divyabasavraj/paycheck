@@ -72,6 +72,7 @@ Oct 4: Days 13 + 14 (done Oct 5, a day late) · Oct 5: Days 16 + 17 (done Oct 6,
 - [x] **Day 22** — README, architecture diagram, setup guide, license check.
   - ✅ README rewritten as a portfolio project with a Mermaid architecture diagram and a privacy/limits section; `docs/SETUP.md` (zero-key start → models → voice → dashboard → real phone → deploy, every env var); `docs/THIRD_PARTY.md` (all dependency licenses MIT-compatible; LGPL sharp-libvips and CC-BY caniuse-lite explained). MIT license fields added to `pyproject.toml` and `dashboard/package.json`.
 - [ ] **Day 23** — Demo script + record 3-min video. Story: Hindi-speaking migrant rider in **Bengaluru**, Swiggy + Blinkit, escalates via Karnataka IDRC.
+  - ✅ Script done (Oct 8): `docs/DEMO.md` (3-minute shot list with narration, setup checklist, phone and voice variants), `scripts/demo.py` + `src/paycheck/demo.py` (the story through the real agents on a pinned clock, Enter between beats, `--offline`, `--voice`, `--db`), `DEMO_TODAY` so the dashboard's dates match. 625 → 629 tests. **Recording the video is left to the user.**
 - [ ] **Day 24** — Portfolio write-up (README story, screenshots), final review. ~~Devpost submit~~ (no longer entering).
 - [ ] **Day 25** — ~~Reserve buffer day~~ not needed.
 

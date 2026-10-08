@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -50,6 +51,10 @@ class Settings(BaseSettings):
     # 40-45 km/L, so about ₹2.50 a km. An EV rider would set this much lower.
     fuel_cost_per_km: Decimal = Decimal("2.50")
 
+    # Pins "today" for complaint deadlines (Day 23), so a recorded demo shows the clocks the
+    # mock payout dates would really give. Empty = the real date. Never set it in production.
+    demo_today: date | None = None
+
     # Keys for the named providers below (used by --provider in the scripts).
     nvidia_api_key: str = ""
     gemini_api_key: str = ""
@@ -70,6 +75,11 @@ PROVIDERS = {
 }
 
 settings = Settings()
+
+
+def today() -> date:
+    """Today, or DEMO_TODAY when a demo pins it."""
+    return settings.demo_today or date.today()
 
 
 def use_provider(name: str) -> None:

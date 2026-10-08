@@ -52,10 +52,10 @@ Dark boxes are plain code; yellow boxes use a model, and code checks their outpu
 ```bash
 uv sync
 cp .env.example .env               # defaults to a local Ollama model; see docs/SETUP.md for others
-uv run pytest                      # 625 tests, no model or network needed
+uv run pytest                      # 629 tests, no model or network needed
 uv run python scripts/chat.py --fresh   # chat with PayCheck in the terminal
 ```
-Then `/truth swiggy_weekly_missing_bonus`, `yes`, `appeal`, `send`. Everything else (models, voice, WhatsApp, the shift logger, the dashboard, the simulated city, deploying) is in [docs/SETUP.md](docs/SETUP.md).
+Then `/truth swiggy_weekly_missing_bonus`, `yes`, `appeal`, `send`. Or watch the whole demo story play out: `uv run python scripts/demo.py --offline` (the video script is [docs/DEMO.md](docs/DEMO.md)). Everything else (models, voice, WhatsApp, the shift logger, the dashboard, the simulated city, deploying) is in [docs/SETUP.md](docs/SETUP.md).
 
 ## Choosing the vision model
 Every candidate reads the same 8 labelled mock screenshots (`scripts/score_evidence.py`, results in `data/scores/`). One screenshot is deliberately blurry. The right answer for it is "unreadable", not a guess.

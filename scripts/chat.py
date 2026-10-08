@@ -15,20 +15,16 @@ Voice (Day 9). Replies to a voice note are spoken with the Mac's voices (--mute 
 """
 
 import argparse
-import json
 from datetime import date
 import subprocess
 import tempfile
 from pathlib import Path
 
-from paycheck.evidence import EvidenceResult, ScreenType, rate_card_result
+from paycheck.evidence import EvidenceResult, mock_result
 from paycheck.i18n import script_language
 from paycheck.memory import DEFAULT_DB, Memory
 from paycheck.orchestrator import Message, Orchestrator
-from paycheck.schemas import Order, PayoutStatement, RateCardScreen
 from paycheck.voice import speak
-
-MOCKS = Path(__file__).resolve().parent.parent / "data" / "mock_screens"
 
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument("--worker", default="demo-worker")
@@ -41,12 +37,7 @@ truths: dict[bytes, str] = {}  # fake image bytes → mock name, for /truth
 
 def read_screen(image: bytes, mime: str) -> EvidenceResult:
     if image in truths:
-        data = json.loads((MOCKS / f"{truths[image]}.json").read_text())
-        if "order_id" in data:
-            return EvidenceResult(screen_type=ScreenType.ORDER, order=Order(**data))
-        if "effective_from" in data:
-            return rate_card_result(RateCardScreen(**data), date.today())
-        return EvidenceResult(screen_type=ScreenType.PAYOUT_STATEMENT, statement=PayoutStatement(**data))
+        return mock_result(truths[image], date.today())
     return default_bot.read_screen(image, mime)
 
 

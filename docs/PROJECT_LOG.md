@@ -1681,6 +1681,68 @@ Use the forwarded address only when the immediate peer is a proxy you trust (uvi
 
 ---
 
+## Day 23 — The demo script (Oct 8, 2026)
+
+The video needs a story that plays the same way every take, and dates that make sense on screen. The recording itself is left to me: it needs a voice and a screen recorder.
+
+### What changed (files)
+- `docs/DEMO.md` (new): the 3-minute shot list with narration (about 420 words), the setup checklist, a variant for when the real-phone test (Day 20) is done, a voice cutaway, and answers to likely questions.
+- `src/paycheck/demo.py` (new): the story as data (12 beats: day, caption, what the rider sends), a `Clock` the demo moves forward, and `demo_bot()`, the real Orchestrator reading mock screens perfectly, with `offline` swapping the two writing models for their templates.
+- `scripts/demo.py` (new): plays it. Enter between beats (the person recording sets the pace), `--auto`, `--offline`, `--voice` (Mac voice → Whisper → spoken reply), `--db` to keep the rider for the `/me` page.
+- `src/paycheck/config.py`: `DEMO_TODAY` and `config.today()`. The Orchestrator's default clock is now `config.today`, so one setting pins the chat, the server and the dashboard together.
+- `src/paycheck/evidence.py`: `mock_result()` moved here from `dashboard.py`. The dashboard, `scripts/chat.py` and the demo all used their own copy of "a mock screen's ground truth as an EvidenceResult"; now there's one.
+- `tests/test_demo.py` (4). 625 → 629 tests. README, SETUP (env table), `.env.example`, ROADMAP.
+
+### Commands used
+```bash
+printf 'hindi\n/truth swiggy_weekly_missing_bonus\nहाँ\n...' | uv run python scripts/chat.py --fresh --mute   # first dry run
+uv run python scripts/demo.py --auto --offline        # the whole story, no model
+uv run python scripts/demo.py --auto --offline --db <scratch>/demo.db   # then /api/me through TestClient, DEMO_TODAY pinned
+uv run pytest -q                                      # 629 passed
+```
+
+### Concepts and decisions explained
+
+**1. A dry run first, and it found the real problem**
+Before writing anything I piped the story into the terminal chat. Every agent worked, but the screen said the IDRC deadline was "10 days ago": the mock payout is dated 14–20 Sep and today is 8 Oct. Viewers would see a rider who missed the deadline. Nothing was broken. The clock was the problem, so the fix was the clock, not the mock data.
+
+**2. Inject the clock, don't fake the data**
+The Orchestrator already took `today` as a parameter (added on Day 8 for deadline tests). The demo passes a `Clock` object it moves forward: Monday for the first complaint, Wednesday for "two days later, escalate". Changing the mock dates instead would have broken the 600+ tests that pin those dates, and dates would drift again next month. For the dashboard, which runs in another process, `DEMO_TODAY` in `.env` does the same job. It is one function (`config.today()`) that every default clock goes through, so the chat and the page can't disagree. Hours, ₹/hour and GPS times still use the real clock; only "which deadlines have passed" needs pinning.
+
+**3. The story is data, tested like code**
+The 12 beats are a list in `src/paycheck/demo.py`, not text in a doc. The test plays them through the real agents and checks what the narration claims: ₹600 found, no deadline passed, the IDRC complaint cites Section 22 and mentions the in-app ticket, the Action Taken Report is due 13 Oct, and the Blinkit cut goes to the Collective with no appeal offered. If a later change breaks a beat, a test fails, instead of the problem showing up in the middle of a recording.
+
+**4. Record offline**
+With a model on, the report wording changes from take to take, and the free tier sometimes stalls for 30 seconds. The templates the agents fall back to say the same thing, checked, every time. The video shows the system honestly (the narration says the model normally writes these), and a re-take doesn't change the words under the voiceover.
+
+**5. Narration comes from the pitch, not the feature list**
+Three points, repeated: code does the math, the rider approves every step in their language, and a missing bonus (appeal) is a different problem from a rate cut (collective). Features that don't serve those three (Coach, shift logger, rate-card screenshots) are left out of the 3 minutes. They're in the README for anyone who looks.
+
+### Bugs / surprises and how they were fixed
+- **"Deadline passed 10 days ago"** on the first dry run: fixed with the pinned clock (above).
+- **Three copies of `mock_result`** (dashboard, chat script, and the one I was about to write). Moved to `evidence.py` before adding a fourth.
+- **The live model's report said "₹600.00" and ended with "कोई अतिरिक्त सूचना नहीं है" ("no additional information")**: harmless, the amount checks passed, but it reads oddly on camera. One more reason to record with the templates.
+
+### Interview questions
+<details><summary>Q: How do you test code that depends on the current date?</summary>
+Make "today" a dependency: a callable passed in, defaulting to the real clock. Tests pass a fixed date, and the demo passes a clock it moves forward. For a separate process, one config value feeds the same default. The thing to avoid is calling `date.today()` deep inside the logic. Then the only option is patching globals or a library like freezegun, which works but hides the dependency.
+</details>
+
+<details><summary>Q: How did you make the demo reproducible?</summary>
+Three sources of variation, each removed on purpose: the vision read (mock ground truth instead of a live read, since the read is measured separately in the model comparison), the text model's wording (templates, offline), and the date (pinned clock). What's left is the real Orchestrator, Auditor, Advocate and memory. The story itself is a tested list of beats, so the demo can't drift from the code.
+</details>
+
+<details><summary>Q: Isn't a mocked demo dishonest?</summary>
+It would be if it hid what was mocked. The video says on screen that the screenshots are mocks, the city is simulated and the dates are pinned, and the README has the live model comparison with real accuracy numbers. The mocks remove variation that isn't the point (one model's wording on one day), not the logic being shown.
+</details>
+
+### Open items carried forward
+- [ ] Record the video (docs/DEMO.md): the narration and screen recording are mine to do.
+- [ ] Day 20 (real phone) still open. If it's done first, the WhatsApp take replaces the terminal one.
+- [ ] Day 24: portfolio write-up with screenshots, final review.
+
+---
+
 <!-- Template for the next days:
 
 ## Day N — <title> (<date>)

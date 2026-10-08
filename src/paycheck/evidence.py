@@ -18,6 +18,7 @@ import re
 from datetime import date, timedelta
 from decimal import Decimal
 from enum import StrEnum
+from pathlib import Path
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -26,6 +27,8 @@ from paycheck.i18n import day, tr
 from paycheck.image_quality import quality_problem
 from paycheck.llm import get_client
 from paycheck.schemas import Order, PayoutStatement, RateCard, RateCardScreen
+
+MOCKS = Path(__file__).resolve().parents[2] / "data" / "mock_screens"
 
 
 class ScreenType(StrEnum):
@@ -298,3 +301,13 @@ def confirmation_text(result: EvidenceResult, language: str = "English") -> str:
         lines += ["", t("Please check:")] + [f"⚠ {w}" for w in result.warnings]
     lines += ["", t("Is this correct? Reply YES, or tell me what's different.")]
     return "\n".join(lines)
+
+
+def mock_result(name: str, today: date) -> EvidenceResult:
+    """A mock screen's ground truth, as the Evidence agent would return it after a perfect read."""
+    data = json.loads((MOCKS / f"{name}.json").read_text())
+    if "order_id" in data:
+        return EvidenceResult(screen_type=ScreenType.ORDER, order=Order(**data))
+    if "effective_from" in data:
+        return rate_card_result(RateCardScreen(**data), today)
+    return EvidenceResult(screen_type=ScreenType.PAYOUT_STATEMENT, statement=PayoutStatement(**data))

@@ -31,7 +31,7 @@ from paycheck.advocate import Appeal, Ladder, clocks, how_to_file, load_ladder
 from paycheck.auditor import AuditReport, RateCard, audit, load_rate_cards, with_worker_cards
 from paycheck.config import settings
 from paycheck.evidence import EvidenceResult, ScreenType, confirmation_text, extract, rupees
-from paycheck import coach, explainer, gps
+from paycheck import coach, config, explainer, gps
 from paycheck.collective import contribution
 from paycheck.explainer import Explanation
 from paycheck.i18n import HELP, day, display_name, for_speech, script_language, tr
@@ -133,7 +133,7 @@ class Orchestrator:
         explain: Callable[[AuditReport, str], Explanation] | None = None,
         draft: Callable[[AuditReport, Ladder, str, str], Appeal] | None = None,
         state: str = "karnataka",  # per-worker state comes with onboarding; Bengaluru is the demo
-        today: Callable[[], date] = date.today,
+        today: Callable[[], date] = config.today,
         hear: Callable[[bytes, str, str], Transcript] | None = None,
         cards: list[RateCard] | None = None,
     ):

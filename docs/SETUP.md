@@ -17,7 +17,7 @@ You need **Python 3.12+** with [uv](https://docs.astral.sh/uv/), and **Node 20+*
 git clone <repo> paycheck && cd paycheck
 uv sync
 cp .env.example .env
-uv run pytest                                  # 625 tests, about 7 s, no network
+uv run pytest                                  # 629 tests, about 7 s, no network
 uv run python scripts/chat.py --fresh          # terminal chat; --fresh = throwaway database
 ```
 In the chat: `/truth swiggy_weekly_missing_bonus` sends a mock screen's ground truth (no vision call), then `yes`, `appeal`, `send`, `status`, `hindi`, `history`. With `TEXT_MODEL` empty, reports and complaints come from fixed templates.
@@ -98,6 +98,7 @@ PayCheck is one Python process and one SQLite file, plus the static dashboard:
 | `DASHBOARD_TOKEN` | empty | operator token for `/live`; empty = off |
 | `COLLECTIVE_DB` | empty (= `data/paycheck.db`) | which pool `/collective` shows |
 | `FUEL_COST_PER_KM` | 2.50 | the Coach's fuel cost |
+| `DEMO_TODAY` | empty (= the real date) | pins "today" for complaint deadlines while recording the demo ([DEMO.md](DEMO.md)); never in production |
 
 ## Useful scripts
 | Script | Does |

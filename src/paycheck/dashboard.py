@@ -28,14 +28,12 @@ from paycheck.auditor import Finding, load_rate_cards
 from paycheck.coach import load_zones
 from paycheck.collective import AreaStat, CollectiveReport, areas, brief, insights
 from paycheck.config import settings
-from paycheck.evidence import EvidenceResult, ScreenType, rate_card_result
+from paycheck.evidence import MOCKS, mock_result
 from paycheck.i18n import CODES, NATIVE, tr
 from paycheck.memory import DEFAULT_DB, Memory
 from paycheck.orchestrator import Message, Orchestrator, Reply
-from paycheck.schemas import Order, PayoutStatement, RateCardScreen
 from paycheck.trace import Step, tracer
 
-MOCKS = Path(__file__).resolve().parents[2] / "data" / "mock_screens"
 
 router = APIRouter(prefix="/api")
 # Its own connection, like the shift logger's; one thread at a time on it.
@@ -225,12 +223,3 @@ def demo_message(body: DemoMessage) -> Reply:
     with _lock:
         return bot.handle(message)
 
-
-def mock_result(name: str, today: date) -> EvidenceResult:
-    """A mock screen's ground truth, as the Evidence agent would return it after a perfect read."""
-    data = json.loads((MOCKS / f"{name}.json").read_text())
-    if "order_id" in data:
-        return EvidenceResult(screen_type=ScreenType.ORDER, order=Order(**data))
-    if "effective_from" in data:
-        return rate_card_result(RateCardScreen(**data), today)
-    return EvidenceResult(screen_type=ScreenType.PAYOUT_STATEMENT, statement=PayoutStatement(**data))
